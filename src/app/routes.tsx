@@ -9,6 +9,7 @@ import { Workspace } from './pages/Workspace';
 import { AvatarCity } from './pages/AvatarCity';
 import { Wallet } from './pages/Wallet';
 import { Insights } from './pages/Insights';
+import { Ecosystem } from './pages/Ecosystem';
 
 export const router = createBrowserRouter([
   {
@@ -25,6 +26,7 @@ export const router = createBrowserRouter([
       { path: 'avatar', Component: AvatarCity },
       { path: 'wallet', Component: Wallet },
       { path: 'insights', Component: Insights },
+      { path: 'ecosystem', Component: Ecosystem },
     ],
   },
 ]);

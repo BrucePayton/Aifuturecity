@@ -11,7 +11,7 @@ import { motion } from 'motion/react';
 import type { AssistantDetail, DeviceType } from '../data/mockData';
 
 const deviceIcon: Record<DeviceType, string> = {
-  pc: '💻', mobile: '📱', 'raspberry-pi': '🍓', car: '🚗', camera: '📷',
+  pc: '💻', mobile: '📱', 'raspberry-pi': '🍓', car: '🚗', camera: '📷', openclaw: '🧩',
 };
 const statusBg: Record<string, string> = {
   online: 'bg-emerald-400/10 text-emerald-400 border-emerald-400/20',

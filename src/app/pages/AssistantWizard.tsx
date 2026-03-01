@@ -3,10 +3,147 @@ import { useNavigate } from 'react-router';
 import {
   Monitor, Smartphone, Cpu, Car, Camera, CheckCircle2,
   Key, Shield, Wrench, DollarSign, ChevronLeft, ChevronRight,
-  Check, Plus, X, AlertTriangle, Zap, Star,
+  Check, Plus, X, AlertTriangle, Zap, Star, Puzzle,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { mockSkills, mockTools } from '../data/mockData';
+
+function OpenClawConnectionStep({ pairing, onPairing }: { pairing: 'idle' | 'generating' | 'done'; onPairing: () => void }) {
+  const [mode, setMode] = useState<'plugin' | 'direct' | 'rest'>('plugin');
+  const [testStatus, setTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
+
+  const handleTest = () => {
+    setTestStatus('testing');
+    setTimeout(() => setTestStatus('success'), 2000);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Integration Mode Selection */}
+      <div>
+        <label className="block text-sm text-slate-400 mb-2">接入方式</label>
+        <div className="grid grid-cols-3 gap-3">
+          {([
+            { id: 'plugin' as const, label: '插件接入', desc: '推荐，无需公网 IP', recommended: true },
+            { id: 'direct' as const, label: '直连接入', desc: '需公网 URL 或 Tailscale', recommended: false },
+            { id: 'rest' as const, label: 'REST 接口', desc: '轻量，功能有限', recommended: false },
+          ]).map(opt => (
+            <div
+              key={opt.id}
+              onClick={() => setMode(opt.id)}
+              className={`p-3 rounded-xl border cursor-pointer transition-all relative ${
+                mode === opt.id
+                  ? 'bg-indigo-500/10 border-indigo-500/30'
+                  : 'border-slate-700/50 hover:border-slate-600 bg-slate-800/30'
+              }`}
+            >
+              {opt.recommended && <span className="absolute top-2 right-2 text-[9px] bg-indigo-500/15 text-indigo-400 px-1.5 py-0.5 rounded-full border border-indigo-500/20">推荐</span>}
+              <div className={`text-sm ${mode === opt.id ? 'text-white' : 'text-slate-300'}`}>{opt.label}</div>
+              <div className={`text-[11px] mt-0.5 ${mode === opt.id ? 'text-slate-400' : 'text-slate-600'}`}>{opt.desc}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Plugin Mode */}
+      {mode === 'plugin' && (
+        <div className="bg-slate-800/30 border border-slate-700/40 rounded-xl p-5 space-y-4">
+          <div className="flex items-center gap-2 mb-1">
+            <Puzzle size={14} className="text-indigo-400" />
+            <span className="text-sm text-slate-200">插件接入（OpenClaw 出站 WSS）</span>
+          </div>
+          <div>
+            <div className="text-xs text-slate-500 mb-2">1. 在 OpenClaw 目录执行安装：</div>
+            <div className="bg-slate-900/60 p-3 rounded-lg font-mono text-xs text-indigo-400 flex items-center justify-between">
+              <code>pnpm install extensions/aifuturecity</code>
+              <button className="text-slate-600 hover:text-slate-400 transition-colors"><Plus size={12} /></button>
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-slate-500 mb-2">2. 在 ~/.openclaw/config.json5 添加配置：</div>
+            <div className="bg-slate-900/60 p-3 rounded-lg font-mono text-[11px] text-slate-400">
+              <pre className="whitespace-pre-wrap">{`{
+  plugins: {
+    aifuturecity: {
+      enabled: true,
+      deviceId: "my-openclaw-001",
+      platformToken: "<AIFC_TOKEN>"
+    }
+  }
+}`}</pre>
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-slate-500 mb-2">3. 重启 OpenClaw 网关，等待连接信号：</div>
+            <div className="flex items-center gap-2 text-sm">
+              {pairing === 'idle' && (
+                <button onClick={onPairing} className="bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-2">
+                  <Zap size={14} /> 等待设备连接
+                </button>
+              )}
+              {pairing === 'generating' && (
+                <div className="flex items-center gap-2 text-slate-400">
+                  <div className="w-4 h-4 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+                  等待 OpenClaw 实例发起出站 WSS 连接...
+                </div>
+              )}
+              {pairing === 'done' && (
+                <div className="flex items-center gap-2 text-emerald-400"><CheckCircle2 size={15} /> OpenClaw 设备连接成功！检测到 2 个 Agent</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Direct Mode */}
+      {mode === 'direct' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm text-slate-400 mb-1.5">OpenClaw URL</label>
+              <input className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-indigo-500/50 transition-colors font-mono" placeholder="ws://192.168.1.x:18789" />
+            </div>
+            <div>
+              <label className="block text-sm text-slate-400 mb-1.5">Gateway Token</label>
+              <input type="password" className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-indigo-500/50 transition-colors" placeholder="openclaw-token-..." />
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <button onClick={handleTest} className="bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-2">
+              <Zap size={14} /> 测试连接
+            </button>
+            {testStatus === 'testing' && <span className="text-sm text-slate-400 flex items-center gap-2"><div className="w-3 h-3 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" /> 正在连接 OpenClaw WebSocket RPC...</span>}
+            {testStatus === 'success' && <span className="text-sm text-emerald-400 flex items-center gap-2"><CheckCircle2 size={14} /> 连接成功，检测到 2 个 Agent</span>}
+          </div>
+        </div>
+      )}
+
+      {/* REST Mode */}
+      {mode === 'rest' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm text-slate-400 mb-1.5">OpenClaw REST URL</label>
+              <input className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-indigo-500/50 transition-colors font-mono" placeholder="http://192.168.1.x:18789" />
+            </div>
+            <div>
+              <label className="block text-sm text-slate-400 mb-1.5">API Token</label>
+              <input type="password" className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-indigo-500/50 transition-colors" placeholder="Bearer token..." />
+            </div>
+          </div>
+          <div className="bg-slate-800/30 border border-amber-500/20 rounded-xl p-3 flex items-start gap-2">
+            <AlertTriangle size={14} className="text-amber-400 mt-0.5 flex-shrink-0" />
+            <span className="text-xs text-amber-400/80">REST 模式功能有限：仅支持非流式任务下发和基本对话。如需实时协作流、工具事件和心跳监控，请使用插件或直连模式。</span>
+          </div>
+          <button onClick={handleTest} className="bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-2">
+            <Zap size={14} /> 测试 REST 接口
+          </button>
+          {testStatus === 'success' && <span className="text-sm text-emerald-400 flex items-center gap-2"><CheckCircle2 size={14} /> REST 接口可用，检测到 OpenAI 兼容端点</span>}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const steps = [
   { id: 1, title: '来源选择', icon: Monitor, desc: '选择设备类型' },
@@ -23,6 +160,7 @@ const deviceTypes = [
   { id: 'raspberry-pi', label: '树莓派', icon: Cpu, desc: 'GPIO 控制 · 传感器 · 低功耗', color: 'from-emerald-500/20 to-emerald-600/10', border: 'border-emerald-500/30' },
   { id: 'car', label: '车载终端', icon: Car, desc: '车载传感器 · 导航 · OBD', color: 'from-amber-500/20 to-amber-600/10', border: 'border-amber-500/30' },
   { id: 'camera', label: '摄像头', icon: Camera, desc: '实时视频流 · 图像识别', color: 'from-rose-500/20 to-rose-600/10', border: 'border-rose-500/30' },
+  { id: 'openclaw', label: 'OpenClaw', icon: Puzzle, desc: 'OpenClaw 网关 · 插件/直连/REST', color: 'from-indigo-500/20 to-indigo-600/10', border: 'border-indigo-500/30' },
 ];
 
 const constraintExamples = [
@@ -139,55 +277,62 @@ export function AssistantWizard() {
             {step === 2 && (
               <div className="space-y-5">
                 <div>
-                  <h2 className="text-white mb-1">设备连接配置</h2>
-                  <p className="text-slate-400 text-sm">配置设备端点、API 密钥，并完成 Ed25519 设备配对（Challenge-Response 验证）</p>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm text-slate-400 mb-1.5">设备名称</label>
-                    <input className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-cyan-500/50 transition-colors" defaultValue="My PC Agent" />
-                  </div>
-                  <div>
-                    <label className="block text-sm text-slate-400 mb-1.5">端点 URL</label>
-                    <input className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-cyan-500/50 transition-colors" placeholder="wss://my-device.local:8765" />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-sm text-slate-400 mb-1.5">API Key</label>
-                  <div className="flex gap-2">
-                    <input type="password" className="flex-1 bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-cyan-500/50 transition-colors" placeholder="sk-..." />
-                    <button className="px-4 bg-slate-700 hover:bg-slate-600 rounded-lg text-sm text-slate-300 transition-colors whitespace-nowrap">验证</button>
-                  </div>
+                  <h2 className="text-white mb-1">{selectedDevice === 'openclaw' ? 'OpenClaw 实例配置' : '设备连接配置'}</h2>
+                  <p className="text-slate-400 text-sm">{selectedDevice === 'openclaw' ? '选择 OpenClaw 接入方式：插件接入（推荐）、直连接入或 REST 接口接入' : '配置设备端点、API 密钥，并完成 Ed25519 设备配对（Challenge-Response 验证）'}</p>
                 </div>
 
-                {/* Ed25519 Pairing */}
-                <div className="bg-slate-800/30 border border-slate-700/40 rounded-xl p-5">
-                  <div className="flex items-center gap-2 mb-3">
-                    <Key size={16} className="text-cyan-400" />
-                    <span className="text-slate-200 text-sm font-medium">Ed25519 设备密钥配对</span>
-                    <span className="text-xs bg-cyan-500/10 text-cyan-400 px-2 py-0.5 rounded-full border border-cyan-500/20">安全通道</span>
-                  </div>
-                  <p className="text-xs text-slate-500 mb-4">生成设备唯一密钥对，用于平台身份认证和 WebSocket RPC 签名验证。私钥仅存储在您的设备本地。</p>
-                  {pairing === 'idle' && (
-                    <button onClick={() => { setPairing('generating'); setTimeout(() => setPairing('done'), 2000); }} className="bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-2">
-                      <Zap size={14} /> 生成设备密钥对
-                    </button>
-                  )}
-                  {pairing === 'generating' && (
-                    <div className="flex items-center gap-3 text-sm text-slate-400">
-                      <div className="w-4 h-4 border-2 border-cyan-500 border-t-transparent rounded-full animate-spin" />
-                      正在生成 Ed25519 密钥对并发起 Challenge-Response 验证...
-                    </div>
-                  )}
-                  {pairing === 'done' && (
-                    <div className="space-y-3">
-                      <div className="flex items-center gap-2 text-emerald-400 text-sm"><CheckCircle2 size={15} /> 设备配对成功！</div>
-                      <div className="font-mono text-xs text-slate-500 bg-slate-900/60 p-3 rounded-lg break-all">
-                        Public: ed25519:GqR7y4mX9KwLvN2pF8cB3sJ6tE5dH0iA1oU4nM7...
+                {selectedDevice === 'openclaw' ? (
+                  <OpenClawConnectionStep pairing={pairing} onPairing={() => { setPairing('generating'); setTimeout(() => setPairing('done'), 2000); }} />
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm text-slate-400 mb-1.5">设备名称</label>
+                        <input className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-cyan-500/50 transition-colors" defaultValue="My PC Agent" />
+                      </div>
+                      <div>
+                        <label className="block text-sm text-slate-400 mb-1.5">端点 URL</label>
+                        <input className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-cyan-500/50 transition-colors" placeholder="wss://my-device.local:8765" />
                       </div>
                     </div>
-                  )}
-                </div>
+                    <div>
+                      <label className="block text-sm text-slate-400 mb-1.5">API Key</label>
+                      <div className="flex gap-2">
+                        <input type="password" className="flex-1 bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-cyan-500/50 transition-colors" placeholder="sk-..." />
+                        <button className="px-4 bg-slate-700 hover:bg-slate-600 rounded-lg text-sm text-slate-300 transition-colors whitespace-nowrap">验证</button>
+                      </div>
+                    </div>
+
+                    {/* Ed25519 Pairing */}
+                    <div className="bg-slate-800/30 border border-slate-700/40 rounded-xl p-5">
+                      <div className="flex items-center gap-2 mb-3">
+                        <Key size={16} className="text-cyan-400" />
+                        <span className="text-slate-200 text-sm font-medium">Ed25519 设备密钥配对</span>
+                        <span className="text-xs bg-cyan-500/10 text-cyan-400 px-2 py-0.5 rounded-full border border-cyan-500/20">安全通道</span>
+                      </div>
+                      <p className="text-xs text-slate-500 mb-4">生成设备唯一密钥对，用于平台身份认证和 WebSocket RPC 签名验证。私钥仅存储在您的设备本地。</p>
+                      {pairing === 'idle' && (
+                        <button onClick={() => { setPairing('generating'); setTimeout(() => setPairing('done'), 2000); }} className="bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-2">
+                          <Zap size={14} /> 生成设备密钥对
+                        </button>
+                      )}
+                      {pairing === 'generating' && (
+                        <div className="flex items-center gap-3 text-sm text-slate-400">
+                          <div className="w-4 h-4 border-2 border-cyan-500 border-t-transparent rounded-full animate-spin" />
+                          正在生成 Ed25519 密钥对并发起 Challenge-Response 验证...
+                        </div>
+                      )}
+                      {pairing === 'done' && (
+                        <div className="space-y-3">
+                          <div className="flex items-center gap-2 text-emerald-400 text-sm"><CheckCircle2 size={15} /> 设备配对成功！</div>
+                          <div className="font-mono text-xs text-slate-500 bg-slate-900/60 p-3 rounded-lg break-all">
+                            Public: ed25519:GqR7y4mX9KwLvN2pF8cB3sJ6tE5dH0iA1oU4nM7...
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             )}
 

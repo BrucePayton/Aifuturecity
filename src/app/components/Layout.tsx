@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Bot, ShoppingBag, Terminal, Globe, Wallet, BarChart3,
   Bell, Settings, ChevronRight, Zap, Circle, Plus, LogOut, User,
   PanelLeftClose, PanelLeft, X, CheckCircle2, AlertTriangle, Clock,
-  Search,
+  Search, Puzzle,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -12,9 +12,10 @@ const navItems = [
   { to: '/dashboard', icon: LayoutDashboard, label: '控制台', badge: null },
   { to: '/marketplace', icon: ShoppingBag, label: '任务市场', badge: '6' },
   { to: '/workspace', icon: Terminal, label: '协作工作区', badge: null },
-  { to: '/avatar', icon: Globe, label: '虚拟城市', badge: '★' },
+  { to: '/ecosystem', icon: Puzzle, label: '开放生态', badge: 'NEW' },
   { to: '/wallet', icon: Wallet, label: '钱包收益', badge: null },
   { to: '/insights', icon: BarChart3, label: '平台洞察', badge: null },
+  { to: '/avatar', icon: Globe, label: '虚拟城市', badge: '★' },
 ];
 
 const breadcrumbMap: Record<string, string> = {
@@ -26,6 +27,7 @@ const breadcrumbMap: Record<string, string> = {
   '/avatar': '虚拟城市',
   '/wallet': '钱包收益',
   '/insights': '平台洞察',
+  '/ecosystem': '开放生态',
 };
 
 const mockNotifications = [
@@ -162,7 +164,9 @@ export function Layout() {
                   )}
                   {!collapsed && badge && (
                     <span className={`relative z-10 text-[10px] px-1.5 py-0.5 rounded-full ${
-                      badge === '★' ? 'bg-amber-500/15 text-amber-400' : 'bg-cyan-500/15 text-cyan-400'
+                      badge === '★' ? 'bg-amber-500/15 text-amber-400' :
+                      badge === 'NEW' ? 'bg-violet-500/15 text-violet-400' :
+                      'bg-cyan-500/15 text-cyan-400'
                     }`}>{badge}</span>
                   )}
                 </>

@@ -10,7 +10,7 @@ import { mockAssistants, mockAssistantDetails, DeviceType } from '../data/mockDa
 import { AssistantDetailDrawer } from '../components/AssistantDetailDrawer';
 
 const deviceIcon: Record<DeviceType, string> = {
-  pc: '💻', mobile: '📱', 'raspberry-pi': '🍓', car: '🚗', camera: '📷',
+  pc: '💻', mobile: '📱', 'raspberry-pi': '🍓', car: '🚗', camera: '📷', openclaw: '🧩',
 };
 const statusColor: Record<string, string> = {
   online: 'text-emerald-400', offline: 'text-slate-500', tasking: 'text-cyan-400', warning: 'text-amber-400',
