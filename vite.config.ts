@@ -19,4 +19,13 @@ export default defineConfig({
 
   // File types to support raw imports. Never add .css, .tsx, or .ts files to this.
   assetsInclude: ['**/*.svg', '**/*.csv'],
+
+  // 可选：开发时用同源代理转发到 ai-future-city 网关，避免跨域（网关已 CORS，直连也可）
+  server: {
+    proxy: {
+      '/api': { target: 'http://localhost:3001', changeOrigin: true },
+      '/healthz': { target: 'http://localhost:3001', changeOrigin: true },
+      '/ws': { target: 'http://localhost:3001', ws: true },
+    },
+  },
 })

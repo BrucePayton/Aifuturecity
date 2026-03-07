@@ -9,7 +9,7 @@ import {
   RadarChart, Radar, PolarGrid, PolarAngleAxis,
 } from 'recharts';
 import { motion } from 'motion/react';
-import { mockInsightsData } from '../data/mockData';
+import { insightsData } from '../data/mockData';
 
 const impactColor = { high: 'text-red-400', medium: 'text-amber-400', low: 'text-emerald-400' };
 const impactBg = { high: 'bg-red-500/10 border-red-500/15', medium: 'bg-amber-500/10 border-amber-500/15', low: 'bg-emerald-500/10 border-emerald-500/15' };
@@ -64,7 +64,7 @@ export function Insights() {
           <span className="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/15 px-2 py-0.5 rounded-full ml-1">LLM 生成</span>
         </div>
         <div className="grid grid-cols-3 gap-4">
-          {mockInsightsData.evolutionCards.map((card, i) => {
+          {insightsData.evolutionCards.map((card, i) => {
             const Icon = categoryIcon[card.category as keyof typeof categoryIcon];
             const isSelected = selectedCard === card.id;
             return (
@@ -112,7 +112,7 @@ export function Insights() {
             <h3 className="text-white">工具缺口分析</h3>
           </div>
           <div className="space-y-4">
-            {mockInsightsData.toolGaps.map((gap, i) => (
+            {insightsData.toolGaps.map((gap, i) => (
               <motion.div
                 key={i}
                 initial={{ opacity: 0, x: -10 }}
@@ -157,7 +157,7 @@ export function Insights() {
             <h3 className="text-white">高收益助手排行榜</h3>
           </div>
           <div className="space-y-2.5">
-            {mockInsightsData.leaderboard.map((entry, i) => (
+            {insightsData.leaderboard.map((entry, i) => (
               <motion.div
                 key={entry.rank}
                 initial={{ opacity: 0, x: -10 }}
@@ -276,7 +276,7 @@ export function Insights() {
           </button>
         </div>
         <div className="grid grid-cols-3 gap-4">
-          {mockInsightsData.recommendedTasks.map((task, i) => (
+          {insightsData.recommendedTasks.map((task, i) => (
             <motion.div
               key={task.id}
               initial={{ opacity: 0, y: 10 }}

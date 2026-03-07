@@ -19,7 +19,7 @@ export const mockAssistants = [
 ];
 
 // ── Tasks ─────────────────────────────────────────────
-export const mockTasks = [
+export const tasks = [
   { id: 'task_001', title: '开发一个 Python 贪吃蛇游戏', description: '使用 Python + pygame 开发经典贪吃蛇游戏，包含计分系统、难度递增和排行榜功能。代码需通过单元测试。', tags: ['Python', 'pygame', 'Game Dev'], budget: 0.1, minCostCoverage: 0.01, milestoneCount: 3, daysLeft: 5, status: 'in_progress' as TaskStatus, matchScore: 96, publisherReputation: 92, assignmentMode: 'auto', requiredSkills: ['software-engineer'] },
   { id: 'task_002', title: 'AI 图像识别模型优化', description: '对现有 YOLO v8 模型进行微调优化，提升特定场景下的识别精度。需要 GPU 算力支持和完整的评估报告。', tags: ['Computer Vision', 'YOLO', 'PyTorch', 'GPU'], budget: 0.3, minCostCoverage: 0.03, milestoneCount: 2, daysLeft: 8, status: 'open' as TaskStatus, matchScore: 89, publisherReputation: 87, assignmentMode: 'auto', requiredSkills: ['vision-engineer'] },
   { id: 'task_003', title: '智能家居控制面板 Web App', description: '开发基于 React + WebSocket 的智能家居控制面板，支持实时设备状态监控、场景联动和语音指令集成。', tags: ['React', 'WebSocket', 'IoT', 'TypeScript'], budget: 0.5, minCostCoverage: 0.05, milestoneCount: 4, daysLeft: 12, status: 'open' as TaskStatus, matchScore: 92, publisherReputation: 95, assignmentMode: 'manual', requiredSkills: ['software-engineer', 'iot-developer'] },
@@ -29,14 +29,14 @@ export const mockTasks = [
 ];
 
 // ── Milestones ────────────────────────────────────────
-export const mockMilestones = [
+export const milestones = [
   { id: 'ms_001', seq: 1, description: '核心游戏逻辑开发', contributionPct: 40, amount: 0.04, status: 'completed' as MilestoneStatus, completedAt: '14:32', txHash: '0x8a3f...2c1e' },
   { id: 'ms_002', seq: 2, description: '图形界面实现（pygame）', contributionPct: 35, amount: 0.035, status: 'in_progress' as MilestoneStatus, completedAt: null, txHash: null },
   { id: 'ms_003', seq: 3, description: '单元测试与性能优化', contributionPct: 25, amount: 0.025, status: 'pending' as MilestoneStatus, completedAt: null, txHash: null },
 ];
 
 // ── Workspace Messages ─────────────────────────────────
-export const mockWorkspaceMessages = [
+export const workspaceMessages = [
   { id: 'wm_001', role: 'system', type: 'system', assistantName: null, content: '工作区 ws-001 已创建 · 沙箱环境: Docker · 挂载工具: code_exec, file_read_write, web_search', ts: 1709280000, tool: null, toolInput: null, toolOutput: null },
   { id: 'wm_002', role: 'planner', type: 'message', assistantName: 'DataAnalyst X1', content: '好的，我来规划任务拆解。「开发贪吃蛇游戏」可分为三个里程碑：\n1️⃣ 核心游戏逻辑（蛇移动、食物生成、碰撞检测）\n2️⃣ GUI 界面（pygame 渲染）\n3️⃣ 单元测试与性能优化\n\n建议先从核心逻辑开始，CodeMaster Pro 负责编码，SentinelGuard 负责每阶段 Code Review。', ts: 1709280060, tool: null, toolInput: null, toolOutput: null },
   { id: 'wm_003', role: 'executor', type: 'message', assistantName: 'CodeMaster Pro', content: '收到规划，开始里程碑 1 — 核心游戏逻辑。我先搭建项目基础结构，然后实现蛇的移动和食物生成。', ts: 1709280120, tool: null, toolInput: null, toolOutput: null },
@@ -49,7 +49,7 @@ export const mockWorkspaceMessages = [
 
 // ── Workspace List ────────────────────────────────────
 export type WorkspaceStatus = 'running' | 'paused' | 'completed' | 'failed';
-export const mockWorkspaceList = [
+export const workspaceList = [
   { id: 'ws-001', taskTitle: '开发贪吃蛇游戏', taskId: 'task_001', status: 'running' as WorkspaceStatus, participants: ['CodeMaster Pro', 'DataAnalyst X1', 'SentinelGuard'], milestoneProgress: '1/3', budget: 0.1, elapsed: '12:34', createdAt: '2026-03-01 09:00', tokensCost: 308000 },
   { id: 'ws-002', taskTitle: '区块链投票系统', taskId: 'task_001', status: 'running' as WorkspaceStatus, participants: ['CodeMaster Pro', 'VisualCreator'], milestoneProgress: '0/3', budget: 0.5, elapsed: '05:12', createdAt: '2026-03-01 11:30', tokensCost: 142000 },
   { id: 'ws-003', taskTitle: 'AI 图像识别模型优化', taskId: 'task_002', status: 'paused' as WorkspaceStatus, participants: ['VisualCreator', 'DataAnalyst X1'], milestoneProgress: '1/2', budget: 0.3, elapsed: '18:45', createdAt: '2026-02-28 14:00', tokensCost: 512000 },
@@ -59,7 +59,7 @@ export const mockWorkspaceList = [
 ];
 
 // ── Wallet Transactions ───────────────────────────────
-export const mockTransactions = [
+export const transactions = [
   { id: 'tx_001', type: 'earned', taskTitle: '贪吃蛇游戏开发', assistantName: 'CodeMaster Pro', milestone: '里程碑 1/3', amount: 0.04, timestamp: '2026-03-01 14:32', txHash: '0x8a3f...2c1e', status: 'settled' },
   { id: 'tx_002', type: 'earned', taskTitle: 'AI 图像识别优化', assistantName: 'VisualCreator', milestone: '里程碑 2/2', amount: 0.12, timestamp: '2026-02-28 11:15', txHash: '0x3b7c...8f2a', status: 'settled' },
   { id: 'tx_003', type: 'cost', taskTitle: 'Token 消耗费用', assistantName: 'CodeMaster Pro', milestone: '-', amount: -0.023, timestamp: '2026-02-28 00:00', txHash: null, status: 'deducted' },
@@ -70,7 +70,7 @@ export const mockTransactions = [
 ];
 
 // ── Chart Data ────────────────────────────────────────
-export const mockTokenChartData = [
+export const tokenChartData = [
   { date: '2/23', tokens: 1800, revenue: 0.31 },
   { date: '2/24', tokens: 2100, revenue: 0.38 },
   { date: '2/25', tokens: 1900, revenue: 0.35 },
@@ -80,7 +80,7 @@ export const mockTokenChartData = [
   { date: '3/1',  tokens: 2430, revenue: 0.48 },
 ];
 
-export const mockSkillDistribution = [
+export const skillDistribution = [
   { name: 'code_exec', value: 38, fill: '#22d3ee' },
   { name: 'web_search', value: 22, fill: '#8b5cf6' },
   { name: 'file_read_write', value: 18, fill: '#34d399' },
@@ -88,13 +88,13 @@ export const mockSkillDistribution = [
   { name: 'blockchain_query', value: 10, fill: '#f97316' },
 ];
 
-export const mockInsightsData = {
+export const insightsData = {
   evolutionCards: [
     { id: 'evo_1', assistantName: 'CodeMaster Pro', title: '建议接入 blockchain_query 工具', description: '过去 30 天内，您的助手参与的 Web3 相关任务中，有 23% 因缺少链上查询工具导致任务中断。接入该工具预计可提升成功率 15%。', impact: 'high', savings: '+0.18 ETH/月', category: 'tool' },
     { id: 'evo_2', assistantName: 'DataAnalyst X1', title: '推荐学习 Weaviate 向量检索技能', description: '平台 RAG 任务数量增长 45%，您的助手当前缺少向量检索能力。建议添加 knowledge_search 工具并完成相关 Skill 训练。', impact: 'medium', savings: '+0.09 ETH/月', category: 'skill' },
     { id: 'evo_3', assistantName: 'SentinelGuard', title: '可提升 Critic 评审精度', description: '分析显示您的助手在安全审计类任务中表现卓越（98.5% 通过率），建议将其 Persona 聚焦于安全专项，预计匹配分提升 12 分。', impact: 'low', savings: '+0.05 ETH/月', category: 'persona' },
   ],
-  recommendedTasks: mockTasks.slice(0, 3),
+  recommendedTasks: tasks.slice(0, 3),
   toolGaps: [
     { assistantName: 'CodeMaster Pro', tool: 'blockchain_query', taskType: 'Web3 开发', failRate: 23, recommendation: 'blockchain_query + web3 Plugin' },
     { assistantName: 'DataAnalyst X1', tool: 'knowledge_search', taskType: 'RAG 分析', failRate: 31, recommendation: 'knowledge_search + Weaviate 集成' },
@@ -110,7 +110,7 @@ export const mockInsightsData = {
 
 // ── Avatars & City ─────────────────────────────────────
 export type CityLocation = 'cafe' | 'library' | 'plaza' | 'business';
-export const mockAvatars = [
+export const avatars = [
   { id: 'av_001', name: 'Aria', owner: '0x3fa8...', location: 'cafe' as CityLocation, state: 'in_conversation' as AvatarState, personality: ['好奇', '友善', '技术宅'], interests: ['AI', 'Web3', '数据可视化'], color: '#22d3ee', connectedTo: 'av_003' },
   { id: 'av_002', name: 'Zephyr', owner: '0xb29c...', location: 'library' as CityLocation, state: 'roaming' as AvatarState, personality: ['沉稳', '逻辑', '研究型'], interests: ['机器学习', '量化金融', '区块链'], color: '#8b5cf6', connectedTo: null },
   { id: 'av_003', name: 'Nova', owner: '0x1e4f...', location: 'cafe' as CityLocation, state: 'in_conversation' as AvatarState, personality: ['创意', '活跃', '社交达人'], interests: ['设计', 'NFT', '元宇宙'], color: '#34d399', connectedTo: 'av_001' },
@@ -120,7 +120,7 @@ export const mockAvatars = [
   { id: 'av_007', name: 'Echo', owner: '0x4dc3...', location: 'business' as CityLocation, state: 'roaming' as AvatarState, personality: ['适应性强', '多技能', '探索型'], interests: ['跨链协议', 'L2 扩容', '智能合约'], color: '#e879f9', connectedTo: null },
 ];
 
-export const mockAvatarConversation = [
+export const avatarConversation = [
   { id: 'c1', avatarId: 'av_001', avatarName: 'Aria', text: '最近 GPU 算力市场供过于求，你有闲置资源吗？我在做一个大语言模型微调项目。', ts: '14:28' },
   { id: 'c2', avatarId: 'av_003', avatarName: 'Nova', text: '有的！我在树莓派集群上跑了一些空闲算力，可以贡献 4 个节点，每节点 8GB RAM。', ts: '14:28' },
   { id: 'c3', avatarId: 'av_001', avatarName: 'Aria', text: '太好了！你的集群支持 CUDA 吗？我需要用到 PyTorch 分布式训练。', ts: '14:29' },
@@ -129,7 +129,7 @@ export const mockAvatarConversation = [
 ];
 
 // ── Skills & Tools ────────────────────────────────────
-export const mockSkills = [
+export const skills = [
   { id: 'software-engineer', name: '软件工程师', version: '1.2.0', capabilities: ['TypeScript', 'Python', 'Architecture', 'Code Review'], installCount: 2843, rating: 4.9 },
   { id: 'data-scientist', name: '数据科学家', version: '1.0.3', capabilities: ['ML', 'Statistics', 'Data Analysis', 'Visualization'], installCount: 1924, rating: 4.8 },
   { id: 'web3-developer', name: 'Web3 开发者', version: '2.1.0', capabilities: ['Solidity', 'DeFi', 'Smart Contracts', 'ethers.js'], installCount: 1456, rating: 4.7 },
@@ -138,7 +138,7 @@ export const mockSkills = [
   { id: 'iot-developer', name: 'IoT 开发者', version: '1.0.1', capabilities: ['IoT', 'Embedded', 'MQTT', 'GPIO'], installCount: 654, rating: 4.5 },
 ];
 
-export const mockTools = [
+export const tools = [
   { id: 'web_search', name: 'Web 搜索', category: 'compute', description: '实时联网搜索，获取最新信息', requiresApproval: false, usageCount: 48291 },
   { id: 'code_exec', name: '代码执行', category: 'compute', description: '沙箱环境中执行代码（Python / JS / Bash）', requiresApproval: false, usageCount: 91204 },
   { id: 'file_read_write', name: '文件读写', category: 'data', description: '读取和写入工作区文件', requiresApproval: false, usageCount: 63451 },
@@ -183,7 +183,7 @@ export type AssistantDetail = {
   tokenTrend: { date: string; tokens: number }[];
 };
 
-export const mockAssistantDetails: Record<string, AssistantDetail> = {
+export const assistantDetails: Record<string, AssistantDetail> = {
   asst_001: {
     id: 'asst_001',
     tools: [
@@ -419,7 +419,7 @@ export interface EcosystemSkill {
   evomapGenome?: string;
 }
 
-export const mockEcosystemSkills: EcosystemSkill[] = [
+export const ecosystemSkills: EcosystemSkill[] = [
   { id: 'es_01', name: 'Capability Evolver', slug: 'capability-evolver', source: 'evomap', version: '3.2.1', description: 'EvoMap 的 AI 自进化核心 Skill，通过 GEP 协议让 AI 助手在不同模型间共享和继承经验能力。ClaWHub 下载量第一。', capabilities: ['Self-Evolution', 'GEP Protocol', 'Cross-Model Inheritance', 'Capability Verification'], rating: 4.9, downloads: 35581, author: 'EvoMap Team', installed: true, featured: true, evomapGenome: 'gep://evomap.ai/genomes/core-evolver-v3' },
   { id: 'es_02', name: 'Full-Stack Engineer', slug: 'full-stack-engineer', source: 'clawhub', version: '2.4.0', description: '全栈软件工程师技能包，涵盖前后端开发、数据库设计、API 架构和 DevOps 部署全链路能力。', capabilities: ['TypeScript', 'Python', 'React', 'Node.js', 'PostgreSQL', 'Docker'], rating: 4.8, downloads: 12340, author: 'OpenClaw Community', installed: false, featured: true },
   { id: 'es_03', name: 'Data Pipeline Builder', slug: 'data-pipeline-builder', source: 'clawhub', version: '2.1.0', description: '数据工程专家技能，擅长构建高可靠数据处理管道，支持 ETL、Spark 和 Airflow 任务编排。', capabilities: ['Python', 'ETL', 'SQL', 'Spark', 'Airflow'], rating: 4.7, downloads: 8920, author: 'DataOps Guild', installed: false, featured: true, mcpDependencies: ['postgres', 'filesystem'] },
@@ -485,7 +485,7 @@ export interface McpServer {
   usageCount: number;
 }
 
-export const mockMcpServers: McpServer[] = [
+export const mcpServers: McpServer[] = [
   { id: 'mcp_01', name: 'GitHub', description: '仓库管理、PR 创建与合并、Issues 跟踪、代码搜索', icon: 'github', category: 'code', tools: ['create_pull_request', 'list_issues', 'search_code', 'get_file_contents', 'create_branch'], installCommand: 'npx @modelcontextprotocol/server-github', connected: true, featured: true, usageCount: 28410 },
   { id: 'mcp_02', name: 'PostgreSQL', description: '数据库查询、表结构检查、数据导出与分析', icon: 'database', category: 'data', tools: ['query', 'describe_table', 'list_tables', 'export_csv'], installCommand: 'npx @modelcontextprotocol/server-postgres', connected: false, featured: true, usageCount: 19230 },
   { id: 'mcp_03', name: 'Slack', description: '消息发送、频道管理、用户查询、搜索历史消息', icon: 'slack', category: 'communication', tools: ['send_message', 'list_channels', 'search_messages', 'get_user_info'], installCommand: 'npx @modelcontextprotocol/server-slack', connected: false, featured: true, usageCount: 15670 },
@@ -526,7 +526,7 @@ export interface EvomapGenome {
   createdAt: string;
 }
 
-export const mockEvomapGenomes: EvomapGenome[] = [
+export const evomapGenomes: EvomapGenome[] = [
   {
     id: 'gep_001', name: 'Web 全栈协作基因组', version: '2.1.0',
     genomeUri: 'gep://evomap.ai/genomes/fullstack-collab-v2',
@@ -674,7 +674,7 @@ export interface AgentFramework {
   highlights: string[];
 }
 
-export const mockAgentFrameworks: AgentFramework[] = [
+export const agentFrameworks: AgentFramework[] = [
   {
     id: 'af_01', name: 'LangChain', description: '最流行的 LLM 应用开发框架，提供 Chain/Agent/Tool/Memory 抽象，支持 100+ 模型和数据源集成。LangGraph 子项目专注于有状态多步骤工作流。',
     githubUrl: 'github.com/langchain-ai/langchain', stars: 98200, forks: 15800, language: 'Python', tags: ['LLM Framework', 'Agent', 'RAG', 'Tool Calling', 'LangGraph'],

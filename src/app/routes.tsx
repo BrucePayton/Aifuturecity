@@ -1,9 +1,15 @@
-import { createBrowserRouter, Navigate } from 'react-router';
+import { createBrowserRouter, Navigate, useParams } from 'react-router';
 import { Layout } from './components/Layout';
+
+function RedirectEditToConfig() {
+  const { id } = useParams<{ id: string }>();
+  return <Navigate to={id ? `/dashboard/assistants/${id}/config` : '/dashboard/assistants'} replace />;
+}
 import { Dashboard } from './pages/Dashboard';
 import { AssistantManage } from './pages/AssistantManage';
 import { Marketplace } from './pages/Marketplace';
 import { AssistantWizard } from './pages/AssistantWizard';
+import { AssistantConfigPage } from './pages/AssistantConfigPage';
 import { WorkspaceList } from './pages/WorkspaceList';
 import { Workspace } from './pages/Workspace';
 import { AvatarCity } from './pages/AvatarCity';
@@ -20,6 +26,8 @@ export const router = createBrowserRouter([
       { path: 'dashboard', Component: Dashboard },
       { path: 'dashboard/assistants', Component: AssistantManage },
       { path: 'dashboard/assistants/new', Component: AssistantWizard },
+      { path: 'dashboard/assistants/:id/config', Component: AssistantConfigPage },
+      { path: 'dashboard/assistants/:id/edit', Component: RedirectEditToConfig },
       { path: 'marketplace', Component: Marketplace },
       { path: 'workspace', Component: WorkspaceList },
       { path: 'workspace/:workspaceId', Component: Workspace },

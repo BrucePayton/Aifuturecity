@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import {
   Bot, Zap, TrendingUp, Circle, Plus, ArrowRight,
   Activity, Coins, AlertTriangle,
-  Sparkles, ArrowUpRight, ArrowDownRight,
+  Sparkles, ArrowUpRight, ArrowDownRight, Wifi, WifiOff,
 } from 'lucide-react';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid,
@@ -11,13 +11,17 @@ import {
 } from 'recharts';
 import { motion, AnimatePresence } from 'motion/react';
 import {
-  mockAssistants, mockTokenChartData, mockSkillDistribution, DeviceType,
-  mockAssistantDetails,
+  tokenChartData, skillDistribution, DeviceType,
+  assistantDetails,
 } from '../data/mockData';
 import { AssistantDetailDrawer } from '../components/AssistantDetailDrawer';
+import { getHealth, getAssistants, type HealthPayload, type GatewayAssistant } from '../api/gateway';
 
 const deviceIcon: Record<DeviceType, string> = {
   pc: '💻', mobile: '📱', 'raspberry-pi': '🍓', car: '🚗', camera: '📷', openclaw: '🧩',
+};
+const providerIcon: Record<GatewayAssistant['provider'], string> = {
+  openclaw: '🧩', sdk: '💻', pc: '💻', custom: '🔧',
 };
 const statusColor: Record<string, string> = {
   online: 'text-emerald-400', offline: 'text-slate-500', tasking: 'text-cyan-400', warning: 'text-amber-400',
@@ -39,7 +43,7 @@ const statCards = [
 
 function useAnimatedNumber(target: number, duration = 1200) {
   const [value, setValue] = useState(0);
-  const frameRef = useRef<number>();
+  const frameRef = useRef<number>(0);
   useEffect(() => {
     const startTime = Date.now();
     const animate = () => {
@@ -67,12 +71,52 @@ export function Dashboard() {
   const [chartRange, setChartRange] = useState<'7d' | '30d'>('7d');
   const [hoveredAssistant, setHoveredAssistant] = useState<string | null>(null);
   const [selectedAssistantId, setSelectedAssistantId] = useState<string | null>(null);
+  const [gatewayHealth, setGatewayHealth] = useState<HealthPayload | null>(null);
+  const [gatewayError, setGatewayError] = useState<string | null>(null);
+  const [assistants, setAssistants] = useState<GatewayAssistant[]>([]);
+  const [assistantsLoading, setAssistantsLoading] = useState(true);
+  const [assistantsError, setAssistantsError] = useState<string | null>(null);
 
-  const selectedAssistant = selectedAssistantId ? mockAssistants.find(a => a.id === selectedAssistantId) ?? null : null;
-  const selectedDetail = selectedAssistantId ? mockAssistantDetails[selectedAssistantId] ?? null : null;
+  useEffect(() => {
+    getHealth()
+      .then(setGatewayHealth)
+      .catch((err) => setGatewayError(err instanceof Error ? err.message : String(err)));
+  }, []);
+
+  useEffect(() => {
+    setAssistantsLoading(true);
+    setAssistantsError(null);
+    getAssistants()
+      .then((p) => setAssistants(p.assistants ?? []))
+      .catch((err) => setAssistantsError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setAssistantsLoading(false));
+  }, []);
+
+  const selectedAssistant = selectedAssistantId ? assistants.find((a) => a.id === selectedAssistantId) ?? null : null;
+  const selectedDetail = selectedAssistantId ? assistantDetails[selectedAssistantId] ?? null : null;
 
   return (
     <div className="p-6 space-y-6 min-h-full">
+      {/* Gateway & OpenClaw status */}
+      <div className="flex items-center gap-4 flex-wrap">
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800/50 border border-slate-700/40">
+          {gatewayError ? (
+            <WifiOff size={14} className="text-red-400" />
+          ) : gatewayHealth?.ok ? (
+            <Wifi size={14} className="text-emerald-400" />
+          ) : (
+            <WifiOff size={14} className="text-slate-500" />
+          )}
+          <span className="text-xs text-slate-300">
+            {gatewayError
+              ? `网关不可用: ${gatewayError}`
+              : gatewayHealth?.ok
+                ? `网关正常${gatewayHealth.openClaw?.connected ? ' · OpenClaw 已连接' : ' · OpenClaw 未连接'}`
+                : '正在检查…'}
+          </span>
+        </div>
+      </div>
+
       {/* Page Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -142,7 +186,7 @@ export function Dashboard() {
             </div>
           </div>
           <ResponsiveContainer width="100%" height={170}>
-            <AreaChart data={mockTokenChartData}>
+            <AreaChart data={tokenChartData}>
               <defs>
                 <linearGradient id="tokenGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#22d3ee" stopOpacity={0.25} />
@@ -162,14 +206,14 @@ export function Dashboard() {
           <p className="text-slate-500 text-xs mb-3">近 7 天 Top 5 工具</p>
           <ResponsiveContainer width="100%" height={130}>
             <PieChart>
-              <Pie data={mockSkillDistribution} cx="50%" cy="50%" innerRadius={36} outerRadius={56} paddingAngle={4} dataKey="value" strokeWidth={0}>
-                {mockSkillDistribution.map((entry, index) => (<Cell key={index} fill={entry.fill} />))}
+              <Pie data={skillDistribution} cx="50%" cy="50%" innerRadius={36} outerRadius={56} paddingAngle={4} dataKey="value" strokeWidth={0}>
+                {skillDistribution.map((entry, index) => (<Cell key={index} fill={entry.fill} />))}
               </Pie>
               <Tooltip contentStyle={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 12 }} itemStyle={{ color: '#94a3b8' }} />
             </PieChart>
           </ResponsiveContainer>
           <div className="space-y-2 mt-2">
-            {mockSkillDistribution.map(item => (
+            {skillDistribution.map(item => (
               <div key={item.name} className="flex items-center gap-2 text-xs group">
                 <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: item.fill, boxShadow: `0 0 6px ${item.fill}40` }} />
                 <span className="text-slate-400 flex-1 truncate font-mono text-[11px]">{item.name}</span>
@@ -188,13 +232,24 @@ export function Dashboard() {
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-700/30">
           <div className="flex items-center gap-3">
             <h3 className="text-white">AI 助手列表</h3>
-            <span className="text-xs text-slate-600">{mockAssistants.length} 个助手</span>
+            <span className="text-xs text-slate-600">{assistants.length} 个助手</span>
           </div>
           <button onClick={() => navigate('/dashboard/assistants')} className="flex items-center gap-1.5 text-sm text-cyan-400 hover:text-cyan-300 transition-colors group">
             管理全部 <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
           </button>
         </div>
         <div className="overflow-x-auto">
+          {assistantsError ? (
+            <div className="px-5 py-8 flex items-center justify-center gap-2 text-amber-400 bg-amber-500/5 border-b border-slate-800/40">
+              <AlertTriangle size={18} />
+              <span>加载助手列表失败：{assistantsError}</span>
+            </div>
+          ) : assistantsLoading ? (
+            <div className="px-5 py-12 flex items-center justify-center gap-2 text-slate-500">
+              <div className="w-5 h-5 border-2 border-cyan-500 border-t-transparent rounded-full animate-spin" />
+              <span>加载中…</span>
+            </div>
+          ) : (
           <table className="w-full">
             <thead>
               <tr className="border-b border-slate-800/40">
@@ -204,7 +259,7 @@ export function Dashboard() {
               </tr>
             </thead>
             <tbody>
-              {mockAssistants.map((asst, i) => (
+              {assistants.map((asst, i) => (
                 <motion.tr
                   key={asst.id}
                   initial={{ opacity: 0 }}
@@ -216,49 +271,38 @@ export function Dashboard() {
                 >
                   <td className="px-5 py-3.5">
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-xl bg-slate-800/80 flex items-center justify-center text-sm border border-slate-700/30">{deviceIcon[asst.deviceType]}</div>
+                      <div className="w-9 h-9 rounded-xl bg-slate-800/80 flex items-center justify-center text-sm border border-slate-700/30">{providerIcon[asst.provider]}</div>
                       <div>
                         <div className="text-sm text-slate-200">{asst.name}</div>
-                        <div className="text-[11px] text-slate-600 font-mono">{asst.did}</div>
+                        <div className="text-[11px] text-slate-600 font-mono">{asst.id}</div>
                       </div>
                     </div>
                   </td>
-                  <td className="px-5 py-3.5"><span className="text-xs text-slate-500 px-2 py-0.5 bg-slate-800/50 rounded-lg capitalize">{asst.deviceType}</span></td>
+                  <td className="px-5 py-3.5"><span className="text-xs text-slate-500 px-2 py-0.5 bg-slate-800/50 rounded-lg capitalize">{asst.provider}</span></td>
                   <td className="px-5 py-3.5">
-                    <span className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border ${statusBg[asst.status]}`}>
-                      <Circle size={5} className={`fill-current ${statusColor[asst.status]}`} />
-                      {statusLabel[asst.status]}
+                    <span className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border ${statusBg[asst.status] ?? statusBg.offline}`}>
+                      <Circle size={5} className={`fill-current ${statusColor[asst.status] ?? statusColor.offline}`} />
+                      {statusLabel[asst.status] ?? statusLabel.offline}
                     </span>
                   </td>
+                  <td className="px-5 py-3.5"><span className="text-slate-600">—</span></td>
+                  <td className="px-5 py-3.5 text-sm text-slate-500">—</td>
+                  <td className="px-5 py-3.5 text-sm text-slate-500">—</td>
+                  <td className="px-5 py-3.5 text-sm text-slate-500">—</td>
+                  <td className="px-5 py-3.5 text-sm text-slate-500">—</td>
                   <td className="px-5 py-3.5">
-                    {asst.role !== '-' ? (<span className="text-xs px-2 py-1 bg-violet-500/10 text-violet-400 border border-violet-500/15 rounded-full">{asst.role}</span>) : <span className="text-slate-600">—</span>}
-                  </td>
-                  <td className="px-5 py-3.5 text-sm text-slate-300 tabular-nums">{asst.sessionsCount}</td>
-                  <td className="px-5 py-3.5">
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden w-16">
-                        <motion.div initial={{ width: 0 }} animate={{ width: `${asst.successRate}%` }} transition={{ delay: 0.3 + i * 0.05, duration: 0.8 }} className={`h-full rounded-full ${asst.successRate >= 90 ? 'bg-emerald-500' : asst.successRate >= 80 ? 'bg-amber-500' : 'bg-red-500'}`} />
-                      </div>
-                      <span className="text-xs text-slate-400 tabular-nums">{asst.successRate}%</span>
-                    </div>
-                  </td>
-                  <td className="px-5 py-3.5 text-sm text-slate-400 tabular-nums">{asst.tokensUsed24h > 0 ? `${(asst.tokensUsed24h / 1000).toFixed(0)}K` : '—'}</td>
-                  <td className="px-5 py-3.5 text-sm text-emerald-400 tabular-nums">{asst.earnedTotal} ETH</td>
-                  <td className="px-5 py-3.5">
-                    <div className="flex items-center gap-2">
-                      {asst.status === 'warning' && <AlertTriangle size={14} className="text-amber-400 animate-pulse" />}
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setSelectedAssistantId(asst.id); }}
-                        className="text-xs text-slate-500 hover:text-cyan-400 transition-colors px-2.5 py-1 rounded-lg hover:bg-cyan-500/5 border border-transparent hover:border-cyan-500/20"
-                      >
-                        详情
-                      </button>
-                    </div>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setSelectedAssistantId(asst.id); }}
+                      className="text-xs text-slate-500 hover:text-cyan-400 transition-colors px-2.5 py-1 rounded-lg hover:bg-cyan-500/5 border border-transparent hover:border-cyan-500/20"
+                    >
+                      详情
+                    </button>
                   </td>
                 </motion.tr>
               ))}
             </tbody>
           </table>
+          )}
         </div>
       </div>
 
@@ -276,7 +320,7 @@ export function Dashboard() {
           </div>
         </div>
         <ResponsiveContainer width="100%" height={130}>
-          <LineChart data={mockTokenChartData}>
+          <LineChart data={tokenChartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
             <XAxis dataKey="date" tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
             <YAxis tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
@@ -288,11 +332,23 @@ export function Dashboard() {
 
       {/* Assistant Detail Drawer */}
       <AnimatePresence>
-        {selectedAssistant && selectedDetail && (
+        {selectedAssistant && (
           <AssistantDetailDrawer
-            assistant={selectedAssistant}
+            assistant={{
+              id: selectedAssistant.id,
+              name: selectedAssistant.name,
+              deviceType: selectedAssistant.provider === 'openclaw' ? 'openclaw' : 'pc',
+              status: selectedAssistant.status,
+              role: '-',
+              did: selectedAssistant.id,
+              lastActive: '-',
+            }}
             detail={selectedDetail}
             onClose={() => setSelectedAssistantId(null)}
+            onEditConfig={(id) => {
+              setSelectedAssistantId(null);
+              navigate(`/dashboard/assistants/${id}/config`);
+            }}
           />
         )}
       </AnimatePresence>

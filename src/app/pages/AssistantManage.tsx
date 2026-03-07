@@ -1,16 +1,17 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import {
-  Bot, Plus, Search, Edit3, Trash2, Eye, X, Circle,
-  ArrowLeft, AlertTriangle, CheckCircle2, Power, PowerOff,
-  Wrench, Shield, Zap, Coins, MoreHorizontal,
+  Plus, Search, Edit3, Trash2, Eye, X, Circle,
+  ArrowLeft, AlertTriangle, Power, PowerOff,
+  Wrench, Shield, Zap, MoreHorizontal,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { mockAssistants, mockAssistantDetails, DeviceType } from '../data/mockData';
+import { assistantDetails } from '../data/mockData';
 import { AssistantDetailDrawer } from '../components/AssistantDetailDrawer';
+import { getAssistants, type GatewayAssistant } from '../api/gateway';
 
-const deviceIcon: Record<DeviceType, string> = {
-  pc: '💻', mobile: '📱', 'raspberry-pi': '🍓', car: '🚗', camera: '📷', openclaw: '🧩',
+const providerIcon: Record<GatewayAssistant['provider'], string> = {
+  openclaw: '🧩', sdk: '💻', pc: '💻', custom: '🔧',
 };
 const statusColor: Record<string, string> = {
   online: 'text-emerald-400', offline: 'text-slate-500', tasking: 'text-cyan-400', warning: 'text-amber-400',
@@ -25,26 +26,38 @@ const statusLabel: Record<string, string> = { online: '在线', offline: '离线
 
 export function AssistantManage() {
   const navigate = useNavigate();
+  const [assistants, setAssistants] = useState<GatewayAssistant[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [selectedAssistantId, setSelectedAssistantId] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [actionMenuId, setActionMenuId] = useState<string | null>(null);
 
-  const selectedAssistant = selectedAssistantId ? mockAssistants.find(a => a.id === selectedAssistantId) ?? null : null;
-  const selectedDetail = selectedAssistantId ? mockAssistantDetails[selectedAssistantId] ?? null : null;
+  useEffect(() => {
+    setLoading(true);
+    setError(null);
+    getAssistants()
+      .then((p) => setAssistants(p.assistants ?? []))
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setLoading(false));
+  }, []);
 
-  const filtered = mockAssistants.filter(a => {
-    const matchSearch = a.name.toLowerCase().includes(search.toLowerCase()) || a.did.includes(search);
+  const selectedAssistant = selectedAssistantId ? assistants.find((a) => a.id === selectedAssistantId) ?? null : null;
+  const selectedDetail = selectedAssistantId ? assistantDetails[selectedAssistantId] ?? null : null;
+
+  const filtered = assistants.filter((a) => {
+    const matchSearch = a.name.toLowerCase().includes(search.toLowerCase()) || a.id.toLowerCase().includes(search.toLowerCase());
     const matchStatus = filterStatus === 'all' || a.status === filterStatus;
     return matchSearch && matchStatus;
   });
 
   const stats = {
-    total: mockAssistants.length,
-    online: mockAssistants.filter(a => a.status === 'online').length,
-    tasking: mockAssistants.filter(a => a.status === 'tasking').length,
-    warning: mockAssistants.filter(a => a.status === 'warning').length,
+    total: assistants.length,
+    online: assistants.filter((a) => a.status === 'online').length,
+    tasking: assistants.filter((a) => a.status === 'tasking').length,
+    warning: assistants.filter((a) => a.status === 'warning').length,
   };
 
   return (
@@ -92,7 +105,7 @@ export function AssistantManage() {
           <Search size={15} className="text-slate-500 flex-shrink-0" />
           <input
             value={search} onChange={e => setSearch(e.target.value)}
-            placeholder="搜索助手名称、DID..."
+            placeholder="搜索助手名称、ID..."
             className="flex-1 bg-transparent text-sm text-slate-200 placeholder:text-slate-600 outline-none"
           />
           {search && <button onClick={() => setSearch('')} className="text-slate-600 hover:text-slate-400"><X size={14} /></button>}
@@ -104,10 +117,22 @@ export function AssistantManage() {
         </div>
       </div>
 
+      {error ? (
+        <div className="flex items-center gap-2 p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20 text-amber-400">
+          <AlertTriangle size={18} />
+          <span>加载助手列表失败：{error}</span>
+        </div>
+      ) : loading ? (
+        <div className="flex items-center justify-center gap-2 py-16 text-slate-500">
+          <div className="w-6 h-6 border-2 border-cyan-500 border-t-transparent rounded-full animate-spin" />
+          <span>加载中…</span>
+        </div>
+      ) : (
+      <>
       {/* Assistant Cards */}
       <div className="grid grid-cols-2 xl:grid-cols-3 gap-4">
         {filtered.map((asst, i) => {
-          const detail = mockAssistantDetails[asst.id];
+          const detail = assistantDetails[asst.id];
           return (
             <motion.div
               key={asst.id}
@@ -139,7 +164,7 @@ export function AssistantManage() {
                         <Eye size={13} /> 查看详情
                       </button>
                       <button
-                        onClick={() => { navigate('/dashboard/assistants/new'); setActionMenuId(null); }}
+                        onClick={() => { navigate(`/dashboard/assistants/${asst.id}/config`); setActionMenuId(null); }}
                         className="w-full flex items-center gap-2 px-3 py-2.5 text-xs text-slate-300 hover:bg-slate-800/50 hover:text-white transition-colors"
                       >
                         <Edit3 size={13} /> 编辑配置
@@ -162,35 +187,33 @@ export function AssistantManage() {
               {/* Header */}
               <div className="flex items-center gap-3 mb-4">
                 <div className="w-12 h-12 rounded-2xl bg-slate-800/60 flex items-center justify-center text-xl border border-slate-700/30">
-                  {deviceIcon[asst.deviceType]}
+                  {providerIcon[asst.provider]}
                 </div>
                 <div className="flex-1 min-w-0 pr-8">
                   <div className="text-sm text-white truncate">{asst.name}</div>
-                  <div className="text-[11px] text-slate-600 font-mono">{asst.did}</div>
+                  <div className="text-[11px] text-slate-600 font-mono truncate">{asst.id}</div>
                   <div className="flex items-center gap-2 mt-1">
-                    <span className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border ${statusBg[asst.status]}`}>
-                      <Circle size={4} className={`fill-current ${statusColor[asst.status]}`} />
-                      {statusLabel[asst.status]}
+                    <span className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border ${statusBg[asst.status] ?? statusBg.offline}`}>
+                      <Circle size={4} className={`fill-current ${statusColor[asst.status] ?? statusColor.offline}`} />
+                      {statusLabel[asst.status] ?? statusLabel.offline}
                     </span>
-                    {asst.role !== '-' && (
-                      <span className="text-[10px] px-2 py-0.5 bg-violet-500/10 text-violet-400 border border-violet-500/15 rounded-full">{asst.role}</span>
-                    )}
+                    <span className="text-[10px] px-2 py-0.5 bg-slate-700/50 text-slate-500 border border-slate-600/30 rounded-full">{asst.provider}</span>
                   </div>
                 </div>
               </div>
 
-              {/* Quick Stats */}
+              {/* Quick Stats (from API we only have id/name/provider/status; show — or detail if mock exists) */}
               <div className="grid grid-cols-3 gap-2 mb-4">
                 <div className="text-center p-2 bg-slate-800/20 rounded-xl">
-                  <div className="text-xs text-slate-300 tabular-nums">{asst.sessionsCount}</div>
+                  <div className="text-xs text-slate-300 tabular-nums">{detail ? detail.metrics.sessionsCount : '—'}</div>
                   <div className="text-[10px] text-slate-600">会话数</div>
                 </div>
                 <div className="text-center p-2 bg-slate-800/20 rounded-xl">
-                  <div className={`text-xs tabular-nums ${asst.successRate >= 90 ? 'text-emerald-400' : asst.successRate >= 80 ? 'text-amber-400' : 'text-red-400'}`}>{asst.successRate}%</div>
+                  <div className="text-xs text-slate-300 tabular-nums">{detail ? `${detail.metrics.successRate}%` : '—'}</div>
                   <div className="text-[10px] text-slate-600">成功率</div>
                 </div>
                 <div className="text-center p-2 bg-slate-800/20 rounded-xl">
-                  <div className="text-xs text-emerald-400 tabular-nums">{asst.earnedTotal}</div>
+                  <div className="text-xs text-slate-300 tabular-nums">{detail ? detail.metrics.earnedSettled : '—'}</div>
                   <div className="text-[10px] text-slate-600">ETH</div>
                 </div>
               </div>
@@ -200,14 +223,7 @@ export function AssistantManage() {
                 <div className="flex items-center gap-3 text-[11px] text-slate-500">
                   <span className="flex items-center gap-1"><Wrench size={10} className="text-cyan-400" /> {detail.tools.length} 工具</span>
                   <span className="flex items-center gap-1"><Shield size={10} className="text-red-400" /> {detail.constraints.length} 约束</span>
-                  <span className="flex items-center gap-1"><Zap size={10} className="text-violet-400" /> {(asst.tokensUsed24h / 1000).toFixed(0)}K/日</span>
-                </div>
-              )}
-
-              {/* Warning */}
-              {asst.status === 'warning' && (
-                <div className="mt-3 flex items-center gap-1.5 text-[11px] text-amber-400 bg-amber-500/5 border border-amber-500/15 rounded-xl px-3 py-2">
-                  <AlertTriangle size={12} /> 成本预警：Token 消耗已达阈值
+                  <span className="flex items-center gap-1"><Zap size={10} className="text-violet-400" /> {(detail.metrics.tokens24h / 1000).toFixed(0)}K/日</span>
                 </div>
               )}
 
@@ -220,7 +236,7 @@ export function AssistantManage() {
                   <Eye size={12} /> 详情
                 </button>
                 <button
-                  onClick={() => navigate('/dashboard/assistants/new')}
+                  onClick={() => navigate(`/dashboard/assistants/${asst.id}/config`)}
                   className="flex-1 text-xs text-slate-400 hover:text-white bg-slate-800/30 hover:bg-slate-800/50 border border-slate-700/20 rounded-xl py-2 transition-colors flex items-center justify-center gap-1"
                 >
                   <Edit3 size={12} /> 编辑
@@ -245,11 +261,13 @@ export function AssistantManage() {
           <div className="text-xs text-slate-600">支持 PC / 移动端 / 树莓派 / 车载 / 摄像头</div>
         </motion.div>
       </div>
+      </>
+      )}
 
       {/* Delete Confirmation */}
       <AnimatePresence>
         {deleteConfirmId && (() => {
-          const asst = mockAssistants.find(a => a.id === deleteConfirmId);
+          const asst = assistants.find(a => a.id === deleteConfirmId);
           return (
             <>
               <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50" onClick={() => setDeleteConfirmId(null)} />
@@ -285,11 +303,23 @@ export function AssistantManage() {
 
       {/* Detail Drawer */}
       <AnimatePresence>
-        {selectedAssistant && selectedDetail && (
+        {selectedAssistant && (
           <AssistantDetailDrawer
-            assistant={selectedAssistant}
+            assistant={{
+              id: selectedAssistant.id,
+              name: selectedAssistant.name,
+              deviceType: selectedAssistant.provider === 'openclaw' ? 'openclaw' : 'pc',
+              status: selectedAssistant.status,
+              role: '-',
+              did: selectedAssistant.id,
+              lastActive: '-',
+            }}
             detail={selectedDetail}
             onClose={() => setSelectedAssistantId(null)}
+            onEditConfig={(id) => {
+              setSelectedAssistantId(null);
+              navigate(`/dashboard/assistants/${id}/config`);
+            }}
           />
         )}
       </AnimatePresence>

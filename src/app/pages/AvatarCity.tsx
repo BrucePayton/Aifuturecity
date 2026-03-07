@@ -7,7 +7,7 @@ import {
   Coffee, BookOpen, Landmark, Building2, TreePine, Dumbbell,
   ShoppingBag, Music, CheckCircle2, Loader2,
 } from 'lucide-react';
-import { mockAvatars, mockAvatarConversation, CityLocation } from '../data/mockData';
+import { avatars, avatarConversation, CityLocation } from '../data/mockData';
 
 type CityFacility = {
   id: string;
@@ -50,15 +50,15 @@ export function AvatarCity() {
   const [joinStep, setJoinStep] = useState<JoinStep>('idle');
   const [selectedAvatarForJoin, setSelectedAvatarForJoin] = useState<string | null>(null);
   const [showConversation, setShowConversation] = useState(false);
-  const [selectedAvatar, setSelectedAvatar] = useState<typeof mockAvatars[0] | null>(null);
+  const [selectedAvatar, setSelectedAvatar] = useState<typeof avatars[0] | null>(null);
   const [inputMsg, setInputMsg] = useState('');
 
   // Get my avatars (simulated: first 2 are "mine")
-  const myAvatars = mockAvatars.filter(a => ['av_001', 'av_003'].includes(a.id));
+  const myAvatars = avatars.filter(a => ['av_001', 'av_003'].includes(a.id));
 
-  const avatarsInFacility = (loc: CityLocation | null) => loc ? mockAvatars.filter(a => a.location === loc) : [];
-  const totalActive = mockAvatars.filter(a => a.state !== 'idle').length;
-  const totalConversations = mockAvatars.filter(a => a.connectedTo).length / 2;
+  const avatarsInFacility = (loc: CityLocation | null) => loc ? avatars.filter(a => a.location === loc) : [];
+  const totalActive = avatars.filter(a => a.state !== 'idle').length;
+  const totalConversations = avatars.filter(a => a.connectedTo).length / 2;
 
   const handleJoinFacility = (facility: CityFacility) => {
     setSelectedFacility(facility);
@@ -465,8 +465,8 @@ export function AvatarCity() {
                 <button onClick={() => setShowConversation(false)} className="text-slate-600 hover:text-slate-400 flex-shrink-0 w-6 h-6 flex items-center justify-center rounded-lg hover:bg-slate-800/30"><X size={13} /></button>
               </div>
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                {mockAvatarConversation.map((msg, i) => {
-                  const avatar = mockAvatars.find(a => a.id === msg.avatarId)!;
+                {avatarConversation.map((msg, i) => {
+                  const avatar = avatars.find(a => a.id === msg.avatarId)!;
                   const isLeft = i % 2 === 0;
                   return (
                     <motion.div key={msg.id} initial={{ opacity: 0, x: isLeft ? -10 : 10 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.08 }} className={`flex gap-2 ${!isLeft ? 'flex-row-reverse' : ''}`}>

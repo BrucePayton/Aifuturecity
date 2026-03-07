@@ -5,7 +5,7 @@ import {
   Terminal, Shield, Eye, Users, Layers, Send,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { mockWorkspaceMessages, mockMilestones } from '../data/mockData';
+import { workspaceMessages, milestones } from '../data/mockData';
 
 const roleStyle: Record<string, { label: string; color: string; bg: string; border: string }> = {
   planner:   { label: 'Planner',   color: 'text-blue-400',    bg: 'bg-blue-500/10',    border: 'border-blue-500/15' },
@@ -89,7 +89,7 @@ export function Workspace() {
         <div className="flex items-center gap-4">
           <span className="text-xs text-slate-500 flex-shrink-0">里程碑进度</span>
           <div className="flex-1 flex items-center gap-2">
-            {mockMilestones.map((ms, i) => (
+            {milestones.map((ms, i) => (
               <div key={ms.id} className="flex items-center gap-1.5 flex-1">
                 <div className={`flex-1 h-2 rounded-full ${ms.status === 'completed' ? 'bg-emerald-500' : ms.status === 'in_progress' ? 'bg-gradient-to-r from-emerald-500 to-cyan-500/20' : 'bg-slate-800'}`}>
                   {ms.status === 'in_progress' && (
@@ -101,7 +101,7 @@ export function Workspace() {
                     />
                   )}
                 </div>
-                {i < mockMilestones.length - 1 && <ChevronRight size={12} className="text-slate-700 flex-shrink-0" />}
+                {i < milestones.length - 1 && <ChevronRight size={12} className="text-slate-700 flex-shrink-0" />}
               </div>
             ))}
           </div>
@@ -128,7 +128,7 @@ export function Workspace() {
         {/* Message Stream */}
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="flex-1 overflow-y-auto p-5 space-y-3">
-            {mockWorkspaceMessages.map((msg, i) => {
+            {workspaceMessages.map((msg, i) => {
               const style = roleStyle[msg.role] || roleStyle.system;
               return (
                 <motion.div
@@ -267,7 +267,7 @@ export function Workspace() {
               <Layers size={14} className="text-cyan-400" /> 里程碑
             </div>
             <div className="space-y-2">
-              {mockMilestones.map(ms => (
+              {milestones.map(ms => (
                 <div key={ms.id} className={`p-3 rounded-xl border transition-all ${
                   ms.status === 'completed' ? 'bg-emerald-500/5 border-emerald-500/15' :
                   ms.status === 'in_progress' ? 'bg-cyan-500/5 border-cyan-500/15' :

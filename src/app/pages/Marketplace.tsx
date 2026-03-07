@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts';
 import { motion, AnimatePresence } from 'motion/react';
-import { mockTasks, mockSkills } from '../data/mockData';
+import { tasks, skills } from '../data/mockData';
 
 const statusBadge: Record<string, { label: string; class: string }> = {
   open:        { label: '招募中', class: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' },
@@ -28,7 +28,7 @@ export function Marketplace() {
   const [search, setSearch] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
   const [selectedBudget, setSelectedBudget] = useState<string[]>([]);
-  const [selectedTask, setSelectedTask] = useState<typeof mockTasks[0] | null>(null);
+  const [selectedTask, setSelectedTask] = useState<typeof tasks[0] | null>(null);
   const [showPostModal, setShowPostModal] = useState(false);
   const [postStep, setPostStep] = useState(1);
   const [sortBy, setSortBy] = useState<'match' | 'budget' | 'time'>('match');
@@ -52,7 +52,7 @@ export function Marketplace() {
 
   const toggleBudget = (b: string) => setSelectedBudget(p => p.includes(b) ? p.filter(x => x !== b) : [...p, b]);
 
-  const filtered = mockTasks
+  const filtered = tasks
     .filter(t => {
       const matchSearch = t.title.toLowerCase().includes(search.toLowerCase()) ||
         t.tags.some(tag => tag.toLowerCase().includes(search.toLowerCase()));
@@ -110,7 +110,7 @@ export function Marketplace() {
         <div>
           <div className="text-[11px] text-slate-500 mb-2 uppercase tracking-wider">所需技能</div>
           <div className="space-y-1">
-            {mockSkills.slice(0, 5).map(skill => (
+            {skills.slice(0, 5).map(skill => (
               <label key={skill.id} className="flex items-center gap-2 px-2 py-1.5 cursor-pointer group">
                 <div className="w-4 h-4 rounded border border-slate-600 group-hover:border-cyan-500/50 transition-colors" />
                 <span className="text-sm text-slate-400 group-hover:text-slate-200 transition-colors">{skill.name}</span>

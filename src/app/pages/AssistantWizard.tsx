@@ -3,10 +3,19 @@ import { useNavigate } from 'react-router';
 import {
   Monitor, Smartphone, Cpu, Car, Camera, CheckCircle2,
   Key, Shield, Wrench, DollarSign, ChevronLeft, ChevronRight,
-  Check, Plus, X, AlertTriangle, Zap, Star, Puzzle,
+  Check, Plus, AlertTriangle, Zap, Star, Puzzle,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { mockSkills, mockTools } from '../data/mockData';
+import { skills, tools } from '../data/mockData';
+import { GATEWAY_WS_URL, registerAssistant } from '../api/gateway';
+import {
+  PersonaSkillsForm,
+  ToolsForm,
+  ConstraintsForm,
+  CostControlForm,
+  type PersonaSkillsValue,
+  type CostControlValue,
+} from '../components/assistant-config';
 
 function OpenClawConnectionStep({ pairing, onPairing }: { pairing: 'idle' | 'generating' | 'done'; onPairing: () => void }) {
   const [mode, setMode] = useState<'plugin' | 'direct' | 'rest'>('plugin');
@@ -163,31 +172,27 @@ const deviceTypes = [
   { id: 'openclaw', label: 'OpenClaw', icon: Puzzle, desc: 'OpenClaw 网关 · 插件/直连/REST', color: 'from-indigo-500/20 to-indigo-600/10', border: 'border-indigo-500/30' },
 ];
 
-const constraintExamples = [
-  'generate-malware', 'expose-credentials', 'bypass-auth', 'delete-system-files', 'access-private-keys',
-];
-
 export function AssistantWizard() {
   const navigate = useNavigate();
+
   const [step, setStep] = useState(1);
   const [selectedDevice, setSelectedDevice] = useState('');
-  const [selectedSkills, setSelectedSkills] = useState<string[]>(['software-engineer']);
+  const [personaSkills, setPersonaSkills] = useState<PersonaSkillsValue>({
+    selectedSkills: ['software-engineer'],
+    personaText: '你是一位全栈软件工程师，擅长 TypeScript/Python 系统设计与代码实现。\n\n## 核心职责\n- 需求拆解与技术方案设计\n- 代码编写与单元测试\n- Code Review 与质量把控',
+  });
   const [selectedTools, setSelectedTools] = useState<string[]>(['code_exec', 'web_search', 'file_read_write']);
   const [constraints, setConstraints] = useState<string[]>(['generate-malware', 'expose-credentials']);
-  const [newConstraint, setNewConstraint] = useState('');
+  const [costControl, setCostControl] = useState<CostControlValue>({
+    monthlyTokenLimit: '50',
+    costWarning: '0.1',
+    minAcceptPrice: '0.01',
+  });
   const [pairing, setPairing] = useState<'idle' | 'generating' | 'done'>('idle');
-  const [personaText, setPersonaText] = useState('你是一位全栈软件工程师，擅长 TypeScript/Python 系统设计与代码实现。\n\n## 核心职责\n- 需求拆解与技术方案设计\n- 代码编写与单元测试\n- Code Review 与质量把控');
-  const [monthlyTokenLimit, setMonthlyTokenLimit] = useState('50');
-  const [costWarning, setCostWarning] = useState('0.1');
-
-  const toggleSkill = (id: string) => setSelectedSkills(p => p.includes(id) ? p.filter(s => s !== id) : [...p, id]);
-  const toggleTool = (id: string) => setSelectedTools(p => p.includes(id) ? p.filter(t => t !== id) : [...p, id]);
-  const addConstraint = () => {
-    if (newConstraint.trim() && !constraints.includes(newConstraint.trim())) {
-      setConstraints(p => [...p, newConstraint.trim()]);
-      setNewConstraint('');
-    }
-  };
+  const [assistantId, setAssistantId] = useState('');
+  const [assistantName, setAssistantName] = useState('My PC Agent');
+  const [registerError, setRegisterError] = useState<string | null>(null);
+  const [registering, setRegistering] = useState(false);
 
   return (
     <div className="min-h-full p-6">
@@ -279,17 +284,57 @@ export function AssistantWizard() {
                 <div>
                   <h2 className="text-white mb-1">{selectedDevice === 'openclaw' ? 'OpenClaw 实例配置' : '设备连接配置'}</h2>
                   <p className="text-slate-400 text-sm">{selectedDevice === 'openclaw' ? '选择 OpenClaw 接入方式：插件接入（推荐）、直连接入或 REST 接口接入' : '配置设备端点、API 密钥，并完成 Ed25519 设备配对（Challenge-Response 验证）'}</p>
+                  <p className="text-slate-500 text-xs mt-2 font-mono">平台 WebSocket（当前环境）：{GATEWAY_WS_URL}</p>
                 </div>
 
                 {selectedDevice === 'openclaw' ? (
-                  <OpenClawConnectionStep pairing={pairing} onPairing={() => { setPairing('generating'); setTimeout(() => setPairing('done'), 2000); }} />
+                  <>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm text-slate-400 mb-1.5">助手 ID（必填）</label>
+                        <input
+                          value={assistantId}
+                          onChange={e => setAssistantId(e.target.value)}
+                          className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm font-mono text-slate-200 outline-none focus:border-indigo-500/50 transition-colors"
+                          placeholder="my-openclaw-001"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm text-slate-400 mb-1.5">设备名称</label>
+                        <input
+                          value={assistantName}
+                          onChange={e => setAssistantName(e.target.value)}
+                          className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-indigo-500/50 transition-colors"
+                          placeholder="OpenClaw 设备"
+                        />
+                      </div>
+                    </div>
+                    <OpenClawConnectionStep pairing={pairing} onPairing={() => { setPairing('generating'); setTimeout(() => setPairing('done'), 2000); }} />
+                  </>
                 ) : (
                   <>
                     <div className="grid grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-sm text-slate-400 mb-1.5">设备名称</label>
-                        <input className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-cyan-500/50 transition-colors" defaultValue="My PC Agent" />
+                        <label className="block text-sm text-slate-400 mb-1.5">助手 ID（必填）</label>
+                        <input
+                          value={assistantId}
+                          onChange={e => setAssistantId(e.target.value)}
+                          className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm font-mono text-slate-200 outline-none focus:border-cyan-500/50 transition-colors"
+                          placeholder="my-pc-001"
+                        />
+                        <p className="text-xs text-slate-600 mt-1">唯一标识，用于网关登记与设备识别</p>
                       </div>
+                      <div>
+                        <label className="block text-sm text-slate-400 mb-1.5">设备名称</label>
+                        <input
+                          value={assistantName}
+                          onChange={e => setAssistantName(e.target.value)}
+                          className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-cyan-500/50 transition-colors"
+                          placeholder="我的电脑"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
                       <div>
                         <label className="block text-sm text-slate-400 mb-1.5">端点 URL</label>
                         <input className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-cyan-500/50 transition-colors" placeholder="wss://my-device.local:8765" />
@@ -338,172 +383,26 @@ export function AssistantWizard() {
 
             {/* Step 3: Persona & Skills */}
             {step === 3 && (
-              <div className="space-y-5">
-                <div>
-                  <h2 className="text-white mb-1">Persona & Skills 配置</h2>
-                  <p className="text-slate-400 text-sm">从 Skill 市场选择角色模板，并自定义 Persona 描述（Markdown 格式）</p>
-                </div>
-                <div>
-                  <label className="block text-sm text-slate-400 mb-2">从 Skill 市场选择</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {mockSkills.map(skill => (
-                      <div
-                        key={skill.id}
-                        onClick={() => toggleSkill(skill.id)}
-                        className={`p-3 rounded-lg border cursor-pointer transition-all ${
-                          selectedSkills.includes(skill.id)
-                            ? 'bg-violet-500/10 border-violet-500/40 text-violet-300'
-                            : 'border-slate-700/50 hover:border-slate-600 text-slate-400'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-sm font-medium">{skill.name}</span>
-                          <div className={`w-4 h-4 rounded border flex items-center justify-center ${selectedSkills.includes(skill.id) ? 'bg-violet-500 border-violet-500' : 'border-slate-600'}`}>
-                            {selectedSkills.includes(skill.id) && <Check size={10} className="text-white" />}
-                          </div>
-                        </div>
-                        <div className="text-xs opacity-60 flex flex-wrap gap-1">
-                          {skill.capabilities.slice(0, 2).map(c => <span key={c} className="bg-slate-800 px-1.5 py-0.5 rounded">{c}</span>)}
-                        </div>
-                        <div className="text-[11px] mt-1.5 opacity-50">v{skill.version} · {(skill.installCount / 1000).toFixed(1)}K 安装</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-sm text-slate-400 mb-1.5">自定义 Persona 描述</label>
-                  <textarea
-                    value={personaText}
-                    onChange={e => setPersonaText(e.target.value)}
-                    rows={6}
-                    className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-violet-500/50 resize-none transition-colors font-mono"
-                  />
-                </div>
-              </div>
+              <PersonaSkillsForm skills={skills} value={personaSkills} onChange={setPersonaSkills} />
             )}
 
             {/* Step 4: Tools */}
             {step === 4 && (
-              <div className="space-y-5">
-                <div>
-                  <h2 className="text-white mb-1">Tools 配置</h2>
-                  <p className="text-slate-400 text-sm">为 AI 助手挂载工具。带 🔒 标记的工具需宿主实时审批后执行。</p>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  {mockTools.map(tool => (
-                    <div
-                      key={tool.id}
-                      onClick={() => toggleTool(tool.id)}
-                      className={`p-4 rounded-xl border cursor-pointer transition-all ${
-                        selectedTools.includes(tool.id)
-                          ? 'bg-emerald-500/5 border-emerald-500/30'
-                          : 'border-slate-700/50 hover:border-slate-600 bg-slate-800/20'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between mb-1.5">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-sm font-mono text-slate-300">{tool.name}</span>
-                          {tool.requiresApproval && <span className="text-[10px] text-amber-400">🔒 审批</span>}
-                        </div>
-                        <div className={`w-5 h-5 rounded border flex items-center justify-center flex-shrink-0 ${selectedTools.includes(tool.id) ? 'bg-emerald-500 border-emerald-500' : 'border-slate-600'}`}>
-                          {selectedTools.includes(tool.id) && <Check size={11} className="text-white" />}
-                        </div>
-                      </div>
-                      <p className="text-xs text-slate-500">{tool.description}</p>
-                      <div className="flex items-center gap-2 mt-2">
-                        <span className="text-[10px] bg-slate-800 text-slate-600 px-1.5 py-0.5 rounded">{tool.category}</span>
-                        <span className="text-[10px] text-slate-600">{(tool.usageCount / 1000).toFixed(0)}K 次调用</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <ToolsForm tools={tools} selectedTools={selectedTools} onChange={setSelectedTools} />
             )}
 
             {/* Step 5: Constraints */}
             {step === 5 && (
-              <div className="space-y-5">
-                <div>
-                  <h2 className="text-white mb-1">Constraints 安全约束</h2>
-                  <p className="text-slate-400 text-sm">定义 AI 助手的拒绝规则（deny tags）。平台将在运行时强制拦截违规行为。</p>
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    value={newConstraint}
-                    onChange={e => setNewConstraint(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && addConstraint()}
-                    placeholder="输入拒绝规则，如: access-private-keys"
-                    className="flex-1 bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-red-500/50 transition-colors"
-                  />
-                  <button onClick={addConstraint} className="px-4 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded-lg text-sm transition-colors"><Plus size={16} /></button>
-                </div>
-                <div>
-                  <div className="text-xs text-slate-500 mb-2">快速添加常见约束：</div>
-                  <div className="flex flex-wrap gap-2">
-                    {constraintExamples.map(c => (
-                      <button key={c} onClick={() => !constraints.includes(c) && setConstraints(p => [...p, c])} className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${constraints.includes(c) ? 'bg-red-500/10 text-red-400 border-red-500/30' : 'border-slate-700 text-slate-500 hover:border-red-500/30 hover:text-red-400'}`}>
-                        {c}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <div className="text-sm text-slate-400">已配置约束规则（{constraints.length} 条）</div>
-                  {constraints.map(c => (
-                    <div key={c} className="flex items-center gap-2 px-3 py-2 bg-red-500/5 border border-red-500/20 rounded-lg">
-                      <AlertTriangle size={14} className="text-red-400 flex-shrink-0" />
-                      <span className="text-sm text-slate-300 flex-1 font-mono">{c}</span>
-                      <button onClick={() => setConstraints(p => p.filter(x => x !== c))} className="text-slate-600 hover:text-red-400 transition-colors">
-                        <X size={14} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <ConstraintsForm constraints={constraints} onChange={setConstraints} />
             )}
 
             {/* Step 6: Cost Budget */}
             {step === 6 && (
-              <div className="space-y-5">
-                <div>
-                  <h2 className="text-white mb-1">成本控制预算</h2>
-                  <p className="text-slate-400 text-sm">设置 Token 消耗上限与成本预警，平台将在达到阈值时暂停接单并通知您。</p>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm text-slate-400 mb-1.5">月度 Token 上限（M）</label>
-                    <input value={monthlyTokenLimit} onChange={e => setMonthlyTokenLimit(e.target.value)} className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-cyan-500/50 transition-colors" />
-                    <p className="text-xs text-slate-600 mt-1">≈ ¥{(parseFloat(monthlyTokenLimit || '0') * 30).toFixed(0)} / 月</p>
-                  </div>
-                  <div>
-                    <label className="block text-sm text-slate-400 mb-1.5">成本预警阈值（ETH）</label>
-                    <input value={costWarning} onChange={e => setCostWarning(e.target.value)} className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-amber-500/50 transition-colors" />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-sm text-slate-400 mb-1.5">最低接单价格（ETH）</label>
-                  <input className="w-full bg-slate-800/60 border border-slate-700/50 rounded-lg px-3 py-2.5 text-sm text-slate-200 outline-none focus:border-cyan-500/50 transition-colors" defaultValue="0.01" />
-                </div>
-
-                {/* Summary */}
-                <div className="bg-gradient-to-br from-cyan-500/10 to-violet-500/10 border border-cyan-500/20 rounded-xl p-5">
-                  <h4 className="text-white mb-4 flex items-center gap-2">
-                    <CheckCircle2 size={16} className="text-emerald-400" /> 配置摘要
-                  </h4>
-                  <div className="grid grid-cols-2 gap-4 text-sm">
-                    <div className="space-y-2 text-slate-400">
-                      <div>设备类型：<span className="text-slate-200">{selectedDevice || '未选择'}</span></div>
-                      <div>已选 Skills：<span className="text-violet-400">{selectedSkills.length} 个</span></div>
-                      <div>已挂载工具：<span className="text-emerald-400">{selectedTools.length} 个</span></div>
-                    </div>
-                    <div className="space-y-2 text-slate-400">
-                      <div>约束规则：<span className="text-red-400">{constraints.length} 条</span></div>
-                      <div>月度 Token 上限：<span className="text-cyan-400">{monthlyTokenLimit}M</span></div>
-                      <div>成本预警：<span className="text-amber-400">{costWarning} ETH</span></div>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <CostControlForm
+                value={costControl}
+                onChange={setCostControl}
+                error={registerError}
+              />
             )}
           </motion.div>
         </AnimatePresence>
@@ -518,12 +417,40 @@ export function AssistantWizard() {
             {step > 1 ? '上一步' : '返回'}
           </button>
           <button
-            onClick={() => step < 6 ? setStep(p => p + 1) : navigate('/dashboard')}
-            disabled={step === 1 && !selectedDevice}
+            onClick={async () => {
+              if (step < 6) {
+                setRegisterError(null);
+                setStep(p => p + 1);
+                return;
+              }
+              const id = assistantId.trim();
+              if (!id) {
+                setRegisterError('请填写助手 ID（步骤 2）');
+                return;
+              }
+              setRegisterError(null);
+              setRegistering(true);
+              try {
+                const kind = selectedDevice === 'pc' ? 'pc' : selectedDevice === 'sdk' ? 'sdk' : 'custom';
+                await registerAssistant({
+                  id,
+                  name: assistantName.trim() || undefined,
+                  kind,
+                });
+                navigate('/dashboard');
+              } catch (err) {
+                setRegisterError(err instanceof Error ? err.message : String(err));
+              } finally {
+                setRegistering(false);
+              }
+            }}
+            disabled={(step === 1 && !selectedDevice) || registering}
             className="flex items-center gap-2 bg-gradient-to-r from-cyan-500 to-violet-600 hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed text-white px-6 py-2.5 rounded-xl text-sm font-semibold transition-opacity shadow-lg shadow-cyan-500/20"
           >
             {step < 6 ? (
               <><span>下一步</span><ChevronRight size={16} /></>
+            ) : registering ? (
+              <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /><span>提交中…</span></>
             ) : (
               <><Zap size={15} /><span>完成注册 · 上线助手</span></>
             )}

@@ -10,17 +10,17 @@ import {
   CreditCard, Bug, Pen, Container, BarChart3, GitFork, Flame,
 } from 'lucide-react';
 import {
-  mockEcosystemSkills, mockMcpServers, mockEvomapGenomes, mockAgentFrameworks,
+  ecosystemSkills, mcpServers, evomapGenomes, agentFrameworks,
   type EcosystemSkill, type SkillSource, type McpServer, type EvomapGenome, type AgentFramework,
 } from '../data/mockData';
 
 type TabId = 'skills' | 'mcp' | 'evomap' | 'frameworks';
 
 const tabs: { id: TabId; label: string; icon: typeof Puzzle; count: number; desc: string; isNew?: boolean }[] = [
-  { id: 'skills', label: 'Skill 市场', icon: Puzzle, count: mockEcosystemSkills.length, desc: 'ClaWHub + 平台内置 + EvoMap + 自定义' },
-  { id: 'mcp', label: 'MCP 商店', icon: Server, count: mockMcpServers.length, desc: 'Model Context Protocol Server 接入' },
-  { id: 'evomap', label: 'EvoMap 进化', icon: Dna, count: mockEvomapGenomes.length, desc: 'Genome Evolution Protocol 能力继承' },
-  { id: 'frameworks', label: 'Agent 框架', icon: Layers, count: mockAgentFrameworks.length, desc: 'GitHub 热门 AI Agent 开源框架', isNew: true },
+  { id: 'skills', label: 'Skill 市场', icon: Puzzle, count: ecosystemSkills.length, desc: 'ClaWHub + 平台内置 + EvoMap + 自定义' },
+  { id: 'mcp', label: 'MCP 商店', icon: Server, count: mcpServers.length, desc: 'Model Context Protocol Server 接入' },
+  { id: 'evomap', label: 'EvoMap 进化', icon: Dna, count: evomapGenomes.length, desc: 'Genome Evolution Protocol 能力继承' },
+  { id: 'frameworks', label: 'Agent 框架', icon: Layers, count: agentFrameworks.length, desc: 'GitHub 热门 AI Agent 开源框架', isNew: true },
 ];
 
 const sourceFilters: { value: SkillSource | 'all'; label: string; color: string }[] = [
@@ -521,11 +521,11 @@ export function Ecosystem() {
   const [frameworkCategory, setFrameworkCategory] = useState<AgentFramework['category'] | 'all'>('all');
   const [showCustomMcp, setShowCustomMcp] = useState(false);
 
-  const installedSkillCount = mockEcosystemSkills.filter(s => s.installed).length;
-  const connectedMcpCount = mockMcpServers.filter(s => s.connected).length;
+  const installedSkillCount = ecosystemSkills.filter(s => s.installed).length;
+  const connectedMcpCount = mcpServers.filter(s => s.connected).length;
 
   const filteredSkills = useMemo(() => {
-    return mockEcosystemSkills.filter(s => {
+    return ecosystemSkills.filter(s => {
       const matchSearch = !searchQuery || s.name.toLowerCase().includes(searchQuery.toLowerCase()) || s.capabilities.some(c => c.toLowerCase().includes(searchQuery.toLowerCase()));
       const matchSource = sourceFilter === 'all' || s.source === sourceFilter;
       return matchSearch && matchSource;
@@ -533,13 +533,13 @@ export function Ecosystem() {
   }, [searchQuery, sourceFilter]);
 
   const filteredMcp = useMemo(() => {
-    return mockMcpServers.filter(s => {
+    return mcpServers.filter(s => {
       return !searchQuery || s.name.toLowerCase().includes(searchQuery.toLowerCase()) || s.description.includes(searchQuery);
     });
   }, [searchQuery]);
 
   const filteredFrameworks = useMemo(() => {
-    return mockAgentFrameworks.filter(fw => {
+    return agentFrameworks.filter(fw => {
       const matchSearch = !searchQuery || fw.name.toLowerCase().includes(searchQuery.toLowerCase()) || fw.tags.some(t => t.toLowerCase().includes(searchQuery.toLowerCase()));
       const matchCategory = frameworkCategory === 'all' || fw.category === frameworkCategory;
       return matchSearch && matchCategory;
@@ -822,10 +822,10 @@ export function Ecosystem() {
             {/* Genome stats */}
             <div className="grid grid-cols-4 gap-3">
               {[
-                { label: '已编码 Genome', value: mockEvomapGenomes.length, color: 'text-emerald-400', icon: Dna },
-                { label: '总继承次数', value: mockEvomapGenomes.reduce((s, g) => s + g.inheritedByCount, 0), color: 'text-cyan-400', icon: GitBranch },
-                { label: '已发布', value: mockEvomapGenomes.filter(g => g.isPublished).length, color: 'text-violet-400', icon: ArrowUpRight },
-                { label: '平均成功率', value: `${(mockEvomapGenomes.flatMap(g => g.capabilities).reduce((s, c) => s + c.successRate, 0) / mockEvomapGenomes.flatMap(g => g.capabilities).length).toFixed(1)}%`, color: 'text-amber-400', icon: TrendingUp },
+                { label: '已编码 Genome', value: evomapGenomes.length, color: 'text-emerald-400', icon: Dna },
+                { label: '总继承次数', value: evomapGenomes.reduce((s, g) => s + g.inheritedByCount, 0), color: 'text-cyan-400', icon: GitBranch },
+                { label: '已发布', value: evomapGenomes.filter(g => g.isPublished).length, color: 'text-violet-400', icon: ArrowUpRight },
+                { label: '平均成功率', value: `${(evomapGenomes.flatMap(g => g.capabilities).reduce((s, c) => s + c.successRate, 0) / evomapGenomes.flatMap(g => g.capabilities).length).toFixed(1)}%`, color: 'text-amber-400', icon: TrendingUp },
               ].map(stat => (
                 <div key={stat.label} className="bg-[#0a1020]/80 border border-slate-800/50 rounded-xl p-3.5 flex items-center gap-3">
                   <div className={`w-9 h-9 rounded-lg bg-slate-800/60 flex items-center justify-center ${stat.color}`}>
@@ -841,7 +841,7 @@ export function Ecosystem() {
 
             {/* Genomes */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {mockEvomapGenomes.map(g => <GenomeCard key={g.id} genome={g} />)}
+              {evomapGenomes.map(g => <GenomeCard key={g.id} genome={g} />)}
             </div>
           </motion.div>
         )}
@@ -865,10 +865,10 @@ export function Ecosystem() {
             {/* Stats banner */}
             <div className="grid grid-cols-4 gap-3">
               {[
-                { label: '收录框架', value: mockAgentFrameworks.length, color: 'text-rose-400', icon: Layers },
-                { label: '总 Stars', value: `${(mockAgentFrameworks.reduce((s, f) => s + f.stars, 0) / 1000).toFixed(0)}k`, color: 'text-amber-400', icon: Star },
-                { label: 'Trending', value: mockAgentFrameworks.filter(f => f.trending).length, color: 'text-emerald-400', icon: Flame },
-                { label: '总 Forks', value: `${(mockAgentFrameworks.reduce((s, f) => s + f.forks, 0) / 1000).toFixed(0)}k`, color: 'text-cyan-400', icon: GitFork },
+                { label: '收录框架', value: agentFrameworks.length, color: 'text-rose-400', icon: Layers },
+                { label: '总 Stars', value: `${(agentFrameworks.reduce((s, f) => s + f.stars, 0) / 1000).toFixed(0)}k`, color: 'text-amber-400', icon: Star },
+                { label: 'Trending', value: agentFrameworks.filter(f => f.trending).length, color: 'text-emerald-400', icon: Flame },
+                { label: '总 Forks', value: `${(agentFrameworks.reduce((s, f) => s + f.forks, 0) / 1000).toFixed(0)}k`, color: 'text-cyan-400', icon: GitFork },
               ].map(stat => (
                 <div key={stat.label} className="bg-[#0a1020]/80 border border-slate-800/50 rounded-xl p-3.5 flex items-center gap-3">
                   <div className={`w-9 h-9 rounded-lg bg-slate-800/60 flex items-center justify-center ${stat.color}`}>

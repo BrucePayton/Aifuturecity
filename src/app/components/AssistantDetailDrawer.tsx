@@ -43,8 +43,10 @@ const sessionStatusStyle = {
 
 type Props = {
   assistant: { id: string; name: string; deviceType: DeviceType; status: string; role: string; did: string; lastActive: string };
-  detail: AssistantDetail;
+  detail: AssistantDetail | null;
   onClose: () => void;
+  onEditConfig?: (assistantId: string) => void;
+  onOffline?: (assistantId: string) => void;
 };
 
 type TabId = 'overview' | 'tools' | 'constraints' | 'persona' | 'sessions';
@@ -57,10 +59,11 @@ const tabs: { id: TabId; label: string; icon: typeof Wrench }[] = [
   { id: 'sessions', label: '会话记录', icon: Clock },
 ];
 
-export function AssistantDetailDrawer({ assistant, detail, onClose }: Props) {
+export function AssistantDetailDrawer({ assistant, detail, onClose, onEditConfig, onOffline }: Props) {
   const [activeTab, setActiveTab] = useState<TabId>('overview');
+  const hasDetail = detail !== null;
 
-  const costPct = (detail.costControl.tokenUsedThisMonthM / detail.costControl.monthlyTokenLimitM) * 100;
+  const costPct = hasDetail ? (detail.costControl.tokenUsedThisMonthM / detail.costControl.monthlyTokenLimitM) * 100 : 0;
   const isWarning = costPct >= 70;
 
   return (
@@ -105,27 +108,57 @@ export function AssistantDetailDrawer({ assistant, detail, onClose }: Props) {
           </button>
         </div>
 
-        {/* Tab Navigation */}
-        <div className="flex gap-0.5 px-4 pt-3 pb-0 flex-shrink-0 overflow-x-auto">
-          {tabs.map(tab => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-1.5 px-3 py-2 text-xs rounded-t-xl transition-all whitespace-nowrap ${
-                activeTab === tab.id
-                  ? 'bg-slate-800/50 text-cyan-400 border border-slate-700/30 border-b-transparent'
-                  : 'text-slate-500 hover:text-slate-300 hover:bg-slate-800/20'
-              }`}
-            >
-              <tab.icon size={13} /> {tab.label}
-            </button>
-          ))}
-        </div>
+        {/* Tab Navigation (only show full tabs when we have detail) */}
+        {hasDetail && (
+          <div className="flex gap-0.5 px-4 pt-3 pb-0 flex-shrink-0 overflow-x-auto">
+            {tabs.map(tab => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-1.5 px-3 py-2 text-xs rounded-t-xl transition-all whitespace-nowrap ${
+                  activeTab === tab.id
+                    ? 'bg-slate-800/50 text-cyan-400 border border-slate-700/30 border-b-transparent'
+                    : 'text-slate-500 hover:text-slate-300 hover:bg-slate-800/20'
+                }`}
+              >
+                <tab.icon size={13} /> {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Tab Content */}
         <div className="flex-1 overflow-y-auto p-6 space-y-5">
+          {/* === 无详情时仅显示基本信息 === */}
+          {!hasDetail && (
+            <div className="space-y-4">
+              <div className="text-xs text-slate-500">该助手来自网关列表，暂无扩展详情数据。</div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="bg-slate-800/20 border border-slate-700/20 rounded-2xl p-4">
+                  <div className="text-[11px] text-slate-500 mb-1">ID</div>
+                  <div className="text-sm text-slate-200 font-mono truncate">{assistant.id}</div>
+                </div>
+                <div className="bg-slate-800/20 border border-slate-700/20 rounded-2xl p-4">
+                  <div className="text-[11px] text-slate-500 mb-1">名称</div>
+                  <div className="text-sm text-slate-200">{assistant.name}</div>
+                </div>
+                <div className="bg-slate-800/20 border border-slate-700/20 rounded-2xl p-4">
+                  <div className="text-[11px] text-slate-500 mb-1">设备类型</div>
+                  <div className="text-sm text-slate-200">{assistant.deviceType}</div>
+                </div>
+                <div className="bg-slate-800/20 border border-slate-700/20 rounded-2xl p-4">
+                  <div className="text-[11px] text-slate-500 mb-1">状态</div>
+                  <span className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border ${statusBg[assistant.status]}`}>
+                    <Circle size={5} className={`fill-current ${statusDot[assistant.status]}`} />
+                    {statusLabel[assistant.status]}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* === OVERVIEW === */}
-          {activeTab === 'overview' && (
+          {hasDetail && activeTab === 'overview' && (
             <>
               {/* Metric Cards */}
               <div className="grid grid-cols-2 gap-3">
@@ -214,7 +247,7 @@ export function AssistantDetailDrawer({ assistant, detail, onClose }: Props) {
           )}
 
           {/* === PERSONA === */}
-          {activeTab === 'persona' && (
+          {hasDetail && activeTab === 'persona' && (
             <>
               <div className="bg-gradient-to-br from-violet-500/8 to-cyan-500/5 border border-violet-500/15 rounded-2xl p-5">
                 <div className="flex items-center gap-2 mb-3">
@@ -253,7 +286,7 @@ export function AssistantDetailDrawer({ assistant, detail, onClose }: Props) {
           )}
 
           {/* === TOOLS === */}
-          {activeTab === 'tools' && (
+          {hasDetail && activeTab === 'tools' && (
             <>
               <div className="text-xs text-slate-500 mb-1">已挂载 {detail.tools.length} 个工具</div>
               <div className="space-y-2">
@@ -283,7 +316,7 @@ export function AssistantDetailDrawer({ assistant, detail, onClose }: Props) {
           )}
 
           {/* === CONSTRAINTS === */}
-          {activeTab === 'constraints' && (
+          {hasDetail && activeTab === 'constraints' && (
             <>
               <div className="flex items-start gap-2 p-3 bg-red-500/5 border border-red-500/15 rounded-xl text-xs text-red-300 mb-2">
                 <Shield size={13} className="mt-0.5 flex-shrink-0 text-red-400" />
@@ -308,7 +341,7 @@ export function AssistantDetailDrawer({ assistant, detail, onClose }: Props) {
           )}
 
           {/* === SESSIONS === */}
-          {activeTab === 'sessions' && (
+          {hasDetail && activeTab === 'sessions' && (
             <>
               <div className="text-xs text-slate-500 mb-1">最近会话记录</div>
               <div className="space-y-2">
@@ -346,10 +379,16 @@ export function AssistantDetailDrawer({ assistant, detail, onClose }: Props) {
 
         {/* Footer Actions */}
         <div className="px-6 py-4 border-t border-slate-700/30 flex gap-3 flex-shrink-0">
-          <button className="flex-1 border border-slate-700/40 text-slate-400 hover:text-white hover:border-slate-600 rounded-2xl py-2.5 text-sm transition-colors">
+          <button
+            onClick={() => onEditConfig?.(assistant.id)}
+            className="flex-1 border border-slate-700/40 text-slate-400 hover:text-white hover:border-slate-600 rounded-2xl py-2.5 text-sm transition-colors"
+          >
             编辑配置
           </button>
-          <button className="flex-1 bg-red-500/10 hover:bg-red-500/15 text-red-400 border border-red-500/20 rounded-2xl py-2.5 text-sm transition-colors">
+          <button
+            onClick={() => onOffline?.(assistant.id)}
+            className="flex-1 bg-red-500/10 hover:bg-red-500/15 text-red-400 border border-red-500/20 rounded-2xl py-2.5 text-sm transition-colors"
+          >
             下架助手
           </button>
         </div>

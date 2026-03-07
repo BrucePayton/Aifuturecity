@@ -5,7 +5,7 @@ import {
   Play, Pause, CheckCircle2, XCircle, ArrowRight, Filter,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { mockWorkspaceList, type WorkspaceStatus } from '../data/mockData';
+import { workspaceList, type WorkspaceStatus } from '../data/mockData';
 
 const statusConfig: Record<WorkspaceStatus, { label: string; icon: typeof Play; color: string; bg: string; border: string }> = {
   running:   { label: '运行中', icon: Play,         color: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/20' },
@@ -19,17 +19,17 @@ export function WorkspaceList() {
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
 
-  const filtered = mockWorkspaceList.filter(ws => {
+  const filtered = workspaceList.filter(ws => {
     const matchSearch = ws.taskTitle.toLowerCase().includes(search.toLowerCase());
     const matchStatus = filterStatus === 'all' || ws.status === filterStatus;
     return matchSearch && matchStatus;
   });
 
   const stats = {
-    total: mockWorkspaceList.length,
-    running: mockWorkspaceList.filter(w => w.status === 'running').length,
-    completed: mockWorkspaceList.filter(w => w.status === 'completed').length,
-    totalBudget: mockWorkspaceList.reduce((s, w) => s + w.budget, 0),
+    total: workspaceList.length,
+    running: workspaceList.filter(w => w.status === 'running').length,
+    completed: workspaceList.filter(w => w.status === 'completed').length,
+    totalBudget: workspaceList.reduce((s, w) => s + w.budget, 0),
   };
 
   return (

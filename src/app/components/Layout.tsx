@@ -30,7 +30,7 @@ const breadcrumbMap: Record<string, string> = {
   '/ecosystem': '开放生态',
 };
 
-const mockNotifications = [
+const notifications = [
   { id: 'n1', type: 'milestone', title: '里程碑 1/3 已完成', desc: '贪吃蛇游戏 · 等待链上结算', time: '2 分钟前', read: false },
   { id: 'n2', type: 'highlight', title: '✨ 精彩瞬间检测', desc: 'Aria × Nova 正在洽谈算力交易', time: '5 分钟前', read: false },
   { id: 'n3', type: 'warning', title: 'CreativeBot 成本预警', desc: '已达 月度 Token 上限 71%', time: '12 分钟前', read: true },
@@ -59,10 +59,12 @@ export function Layout() {
   const getBreadcrumb = () => {
     const path = location.pathname;
     if (path.startsWith('/workspace/')) return '协作工作区';
+    if (/^\/dashboard\/assistants\/[^/]+\/config$/.test(path)) return '助手配置';
+    if (/^\/dashboard\/assistants\/[^/]+\/edit$/.test(path)) return '编辑 AI 助手';
     return breadcrumbMap[path] || '控制台';
   };
 
-  const unreadCount = mockNotifications.filter(n => !n.read).length;
+  const unreadCount = notifications.filter(n => !n.read).length;
 
   return (
     <div className="flex h-screen bg-[#060b18] text-white overflow-hidden">
@@ -283,7 +285,7 @@ export function Layout() {
                       <span className="text-[11px] px-2 py-0.5 bg-cyan-500/10 text-cyan-400 rounded-full">{unreadCount} 未读</span>
                     </div>
                     <div className="max-h-72 overflow-y-auto">
-                      {mockNotifications.map(n => (
+                      {notifications.map(n => (
                         <div key={n.id} className={`px-4 py-3 border-b border-slate-800/30 hover:bg-slate-800/30 transition-colors cursor-pointer ${!n.read ? 'bg-cyan-500/[0.02]' : ''}`}>
                           <div className="flex items-start gap-3">
                             <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5 ${

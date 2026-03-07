@@ -9,7 +9,7 @@ import {
   BarChart, Bar,
 } from 'recharts';
 import { motion, AnimatePresence } from 'motion/react';
-import { mockTransactions, mockTokenChartData } from '../data/mockData';
+import { transactions, tokenChartData } from '../data/mockData';
 
 const transactionTypeStyle = {
   earned:   { icon: ArrowDownLeft, label: '收入', color: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/15' },
@@ -31,7 +31,7 @@ export function Wallet() {
   const [withdrawAmount, setWithdrawAmount] = useState('1.0');
   const [filter, setFilter] = useState('all');
 
-  const filtered = mockTransactions.filter(tx => filter === 'all' || tx.type === filter);
+  const filtered = transactions.filter(tx => filter === 'all' || tx.type === filter);
 
   return (
     <div className="p-6 space-y-5 min-h-full">
@@ -102,7 +102,7 @@ export function Wallet() {
             </div>
           </div>
           <ResponsiveContainer width="100%" height={140}>
-            <AreaChart data={mockTokenChartData}>
+            <AreaChart data={tokenChartData}>
               <defs>
                 <linearGradient id="earnGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#34d399" stopOpacity={0.25} />
