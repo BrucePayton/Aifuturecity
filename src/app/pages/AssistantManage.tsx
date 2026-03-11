@@ -1,14 +1,14 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useLocation } from 'react-router';
 import {
   Plus, Search, Edit3, Trash2, Eye, X, Circle,
   ArrowLeft, AlertTriangle, Power, PowerOff,
-  Wrench, Shield, Zap, MoreHorizontal,
+  Wrench, Shield, Zap, MoreHorizontal, Target,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { assistantDetails } from '../data/mockData';
 import { AssistantDetailDrawer } from '../components/AssistantDetailDrawer';
-import { getAssistants, type GatewayAssistant } from '../api/gateway';
+import { getAssistants, deleteAssistant, updateAssistant, type GatewayAssistant } from '../api/gateway';
 
 const providerIcon: Record<GatewayAssistant['provider'], string> = {
   openclaw: '🧩', sdk: '💻', pc: '💻', custom: '🔧',
@@ -26,6 +26,7 @@ const statusLabel: Record<string, string> = { online: '在线', offline: '离线
 
 export function AssistantManage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [assistants, setAssistants] = useState<GatewayAssistant[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +34,14 @@ export function AssistantManage() {
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [selectedAssistantId, setSelectedAssistantId] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [offlineConfirmId, setOfflineConfirmId] = useState<string | null>(null);
   const [actionMenuId, setActionMenuId] = useState<string | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [offlineLoading, setOfflineLoading] = useState(false);
+  const [offlineError, setOfflineError] = useState<string | null>(null);
+  const [enableLoadingId, setEnableLoadingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
@@ -43,6 +51,17 @@ export function AssistantManage() {
       .catch((err) => setError(err instanceof Error ? err.message : String(err)))
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (location.pathname !== '/dashboard/assistants' || !(location.state as { refreshAssistants?: boolean })?.refreshAssistants) return;
+    setLoading(true);
+    setError(null);
+    getAssistants()
+      .then((p) => setAssistants(p.assistants ?? []))
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setLoading(false));
+    navigate(location.pathname, { replace: true, state: {} });
+  }, [location.pathname, location.state, navigate]);
 
   const selectedAssistant = selectedAssistantId ? assistants.find((a) => a.id === selectedAssistantId) ?? null : null;
   const selectedDetail = selectedAssistantId ? assistantDetails[selectedAssistantId] ?? null : null;
@@ -122,7 +141,15 @@ export function AssistantManage() {
           <AlertTriangle size={18} />
           <span>加载助手列表失败：{error}</span>
         </div>
-      ) : loading ? (
+      ) : null}
+      {actionError ? (
+        <div className="flex items-center gap-2 p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20 text-amber-400">
+          <AlertTriangle size={18} />
+          <span>操作失败：{actionError}</span>
+          <button onClick={() => setActionError(null)} className="ml-auto text-slate-400 hover:text-white">关闭</button>
+        </div>
+      ) : null}
+      {!error && loading ? (
         <div className="flex items-center justify-center gap-2 py-16 text-slate-500">
           <div className="w-6 h-6 border-2 border-cyan-500 border-t-transparent rounded-full animate-spin" />
           <span>加载中…</span>
@@ -169,8 +196,43 @@ export function AssistantManage() {
                       >
                         <Edit3 size={13} /> 编辑配置
                       </button>
-                      <button className="w-full flex items-center gap-2 px-3 py-2.5 text-xs text-slate-300 hover:bg-slate-800/50 hover:text-white transition-colors">
-                        {asst.status === 'offline' ? <><Power size={13} className="text-emerald-400" /> 启用助手</> : <><PowerOff size={13} className="text-amber-400" /> 停用助手</>}
+                      <button
+                        onClick={() => { if (!asst.isDelisted) { navigate(`/dashboard/training/${asst.id}`); setActionMenuId(null); } }}
+                        disabled={!!asst.isDelisted}
+                        className="w-full flex items-center gap-2 px-3 py-2.5 text-xs text-slate-300 hover:bg-slate-800/50 hover:text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                      >
+                        <Target size={13} /> 进入训练场
+                      </button>
+                      <button
+                        onClick={async () => {
+                          if (asst.isDelisted) {
+                            setEnableLoadingId(asst.id);
+                            setActionError(null);
+                            try {
+                              await updateAssistant(asst.id, { isDelisted: false });
+                              const p = await getAssistants();
+                              setAssistants(p.assistants ?? []);
+                              setActionMenuId(null);
+                            } catch (err) {
+                              setActionError(err instanceof Error ? err.message : String(err));
+                            } finally {
+                              setEnableLoadingId(null);
+                            }
+                          } else {
+                            setOfflineConfirmId(asst.id);
+                            setActionMenuId(null);
+                          }
+                        }}
+                        disabled={enableLoadingId === asst.id}
+                        className="w-full flex items-center gap-2 px-3 py-2.5 text-xs text-slate-300 hover:bg-slate-800/50 hover:text-white transition-colors disabled:opacity-50"
+                      >
+                        {enableLoadingId === asst.id ? (
+                          <span className="flex items-center gap-2"><span className="w-3 h-3 border border-current border-t-transparent rounded-full animate-spin" /> 启用中…</span>
+                        ) : asst.isDelisted ? (
+                          <><Power size={13} className="text-emerald-400" /> 启用助手</>
+                        ) : (
+                          <><PowerOff size={13} className="text-amber-400" /> 停用助手</>
+                        )}
                       </button>
                       <div className="border-t border-slate-800/50" />
                       <button
@@ -192,11 +254,14 @@ export function AssistantManage() {
                 <div className="flex-1 min-w-0 pr-8">
                   <div className="text-sm text-white truncate">{asst.name}</div>
                   <div className="text-[11px] text-slate-600 font-mono truncate">{asst.id}</div>
-                  <div className="flex items-center gap-2 mt-1">
+                  <div className="flex items-center gap-2 mt-1 flex-wrap">
                     <span className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border ${statusBg[asst.status] ?? statusBg.offline}`}>
                       <Circle size={4} className={`fill-current ${statusColor[asst.status] ?? statusColor.offline}`} />
                       {statusLabel[asst.status] ?? statusLabel.offline}
                     </span>
+                    {asst.isDelisted && (
+                      <span className="text-[10px] px-2 py-0.5 bg-amber-500/10 text-amber-400 border border-amber-500/20 rounded-full">已下架</span>
+                    )}
                     <span className="text-[10px] px-2 py-0.5 bg-slate-700/50 text-slate-500 border border-slate-600/30 rounded-full">{asst.provider}</span>
                   </div>
                 </div>
@@ -241,6 +306,13 @@ export function AssistantManage() {
                 >
                   <Edit3 size={12} /> 编辑
                 </button>
+                <button
+                  onClick={() => !asst.isDelisted && navigate(`/dashboard/training/${asst.id}`)}
+                  disabled={!!asst.isDelisted}
+                  className="flex-1 text-xs text-slate-400 hover:text-cyan-400 bg-slate-800/30 hover:bg-cyan-500/5 border border-slate-700/20 hover:border-cyan-500/20 rounded-xl py-2 transition-colors flex items-center justify-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-slate-400 disabled:hover:bg-slate-800/30"
+                >
+                  <Target size={12} /> 训练场
+                </button>
               </div>
             </motion.div>
           );
@@ -270,7 +342,7 @@ export function AssistantManage() {
           const asst = assistants.find(a => a.id === deleteConfirmId);
           return (
             <>
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50" onClick={() => setDeleteConfirmId(null)} />
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50" onClick={() => { setDeleteConfirmId(null); setDeleteError(null); }} />
               <motion.div
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
@@ -290,9 +362,97 @@ export function AssistantManage() {
                   <p className="text-sm text-slate-400 mb-5">
                     确定要删除助手 <span className="text-white">{asst?.name}</span> 吗？这将注销其 DID 并清除所有配置数据。进行中的任务将被强制终止。
                   </p>
+                  {deleteError && (
+                    <p className="text-sm text-red-400 mb-3 flex items-center gap-2">
+                      <AlertTriangle size={14} /> {deleteError}
+                    </p>
+                  )}
                   <div className="flex gap-3">
-                    <button onClick={() => setDeleteConfirmId(null)} className="flex-1 border border-slate-700/40 text-slate-400 hover:text-white rounded-2xl py-2.5 text-sm transition-colors">取消</button>
-                    <button onClick={() => setDeleteConfirmId(null)} className="flex-1 bg-red-500 hover:bg-red-400 text-white rounded-2xl py-2.5 text-sm transition-colors shadow-lg shadow-red-500/20">确认删除</button>
+                    <button onClick={() => { setDeleteConfirmId(null); setDeleteError(null); }} className="flex-1 border border-slate-700/40 text-slate-400 hover:text-white rounded-2xl py-2.5 text-sm transition-colors" disabled={deleteLoading}>取消</button>
+                    <button
+                      onClick={async () => {
+                        if (!deleteConfirmId) return;
+                        setDeleteLoading(true);
+                        setDeleteError(null);
+                        try {
+                          await deleteAssistant(deleteConfirmId);
+                          const p = await getAssistants();
+                          setAssistants(p.assistants ?? []);
+                          setDeleteConfirmId(null);
+                        } catch (err) {
+                          setDeleteError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setDeleteLoading(false);
+                        }
+                      }}
+                      disabled={deleteLoading}
+                      className="flex-1 bg-red-500 hover:bg-red-400 text-white rounded-2xl py-2.5 text-sm transition-colors shadow-lg shadow-red-500/20 disabled:opacity-60"
+                    >
+                      {deleteLoading ? '删除中…' : '确认删除'}
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            </>
+          );
+        })()}
+      </AnimatePresence>
+
+      {/* Offline (下架) Confirmation */}
+      <AnimatePresence>
+        {offlineConfirmId && (() => {
+          const asst = assistants.find(a => a.id === offlineConfirmId);
+          return (
+            <>
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50" onClick={() => { setOfflineConfirmId(null); setOfflineError(null); }} />
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                className="fixed inset-0 flex items-center justify-center z-50 p-6"
+              >
+                <div className="bg-[#0a1020]/95 backdrop-blur-xl border border-amber-500/20 rounded-3xl max-w-sm w-full p-6 shadow-2xl" onClick={e => e.stopPropagation()}>
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="w-11 h-11 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
+                      <PowerOff size={18} className="text-amber-400" />
+                    </div>
+                    <div>
+                      <h3 className="text-white">确认下架</h3>
+                      <p className="text-xs text-slate-500 mt-0.5">助手将不再接收新任务</p>
+                    </div>
+                  </div>
+                  <p className="text-sm text-slate-400 mb-5">
+                    确定要下架助手 <span className="text-white">{asst?.name}</span> 吗？下架后平台保留全部协作经验，经验数据归平台所有。
+                  </p>
+                  {offlineError && (
+                    <p className="text-sm text-red-400 mb-3 flex items-center gap-2">
+                      <AlertTriangle size={14} /> {offlineError}
+                    </p>
+                  )}
+                  <div className="flex gap-3">
+                    <button onClick={() => { setOfflineConfirmId(null); setOfflineError(null); }} className="flex-1 border border-slate-700/40 text-slate-400 hover:text-white rounded-2xl py-2.5 text-sm transition-colors" disabled={offlineLoading}>取消</button>
+                    <button
+                      onClick={async () => {
+                        if (!offlineConfirmId) return;
+                        setOfflineLoading(true);
+                        setOfflineError(null);
+                        try {
+                          await updateAssistant(offlineConfirmId, { isDelisted: true });
+                          const p = await getAssistants();
+                          setAssistants(p.assistants ?? []);
+                          setOfflineConfirmId(null);
+                          setSelectedAssistantId(null);
+                        } catch (err) {
+                          setOfflineError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setOfflineLoading(false);
+                        }
+                      }}
+                      disabled={offlineLoading}
+                      className="flex-1 bg-amber-500 hover:bg-amber-400 text-slate-900 rounded-2xl py-2.5 text-sm transition-colors shadow-lg shadow-amber-500/20 disabled:opacity-60"
+                    >
+                      {offlineLoading ? '下架中…' : '确认下架'}
+                    </button>
                   </div>
                 </div>
               </motion.div>
@@ -305,6 +465,8 @@ export function AssistantManage() {
       <AnimatePresence>
         {selectedAssistant && (
           <AssistantDetailDrawer
+            onNavigateToTraining={(id) => { setSelectedAssistantId(null); navigate(`/dashboard/training/${id}`); }}
+            onOffline={(id) => { setOfflineConfirmId(id); }}
             assistant={{
               id: selectedAssistant.id,
               name: selectedAssistant.name,
@@ -313,6 +475,7 @@ export function AssistantManage() {
               role: '-',
               did: selectedAssistant.id,
               lastActive: '-',
+              isDelisted: selectedAssistant.isDelisted,
             }}
             detail={selectedDetail}
             onClose={() => setSelectedAssistantId(null)}

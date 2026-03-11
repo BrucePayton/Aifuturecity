@@ -431,13 +431,13 @@ export function AssistantWizard() {
               setRegisterError(null);
               setRegistering(true);
               try {
-                const kind = selectedDevice === 'pc' ? 'pc' : selectedDevice === 'sdk' ? 'sdk' : 'custom';
+                const kind = selectedDevice === 'openclaw' ? 'openclaw' : selectedDevice === 'pc' ? 'pc' : selectedDevice === 'sdk' ? 'sdk' : 'custom';
                 await registerAssistant({
                   id,
                   name: assistantName.trim() || undefined,
                   kind,
                 });
-                navigate('/dashboard');
+                navigate('/dashboard', { state: { refreshAssistants: true } });
               } catch (err) {
                 setRegisterError(err instanceof Error ? err.message : String(err));
               } finally {

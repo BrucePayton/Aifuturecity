@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useLocation } from 'react-router';
 import {
   Bot, Zap, TrendingUp, Circle, Plus, ArrowRight,
   Activity, Coins, AlertTriangle,
@@ -68,6 +68,7 @@ const miniSparkData = [3, 5, 4, 6, 5, 7, 6, 8, 7, 9];
 
 export function Dashboard() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [chartRange, setChartRange] = useState<'7d' | '30d'>('7d');
   const [hoveredAssistant, setHoveredAssistant] = useState<string | null>(null);
   const [selectedAssistantId, setSelectedAssistantId] = useState<string | null>(null);
@@ -78,9 +79,14 @@ export function Dashboard() {
   const [assistantsError, setAssistantsError] = useState<string | null>(null);
 
   useEffect(() => {
-    getHealth()
-      .then(setGatewayHealth)
-      .catch((err) => setGatewayError(err instanceof Error ? err.message : String(err)));
+    const fetchHealth = () => {
+      getHealth()
+        .then(setGatewayHealth)
+        .catch((err) => setGatewayError(err instanceof Error ? err.message : String(err)));
+    };
+    fetchHealth();
+    const interval = setInterval(fetchHealth, 30_000);
+    return () => clearInterval(interval);
   }, []);
 
   useEffect(() => {
@@ -92,12 +98,23 @@ export function Dashboard() {
       .finally(() => setAssistantsLoading(false));
   }, []);
 
+  useEffect(() => {
+    if (location.pathname !== '/dashboard' || !(location.state as { refreshAssistants?: boolean })?.refreshAssistants) return;
+    setAssistantsLoading(true);
+    setAssistantsError(null);
+    getAssistants()
+      .then((p) => setAssistants(p.assistants ?? []))
+      .catch((err) => setAssistantsError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setAssistantsLoading(false));
+    navigate(location.pathname, { replace: true, state: {} });
+  }, [location.pathname, location.state, navigate]);
+
   const selectedAssistant = selectedAssistantId ? assistants.find((a) => a.id === selectedAssistantId) ?? null : null;
   const selectedDetail = selectedAssistantId ? assistantDetails[selectedAssistantId] ?? null : null;
 
   return (
     <div className="p-6 space-y-6 min-h-full">
-      {/* Gateway & OpenClaw status */}
+      {/* Gateway & OpenClaw status（契约：平台配置助手 / 个人本地助手 / 未连接） */}
       <div className="flex items-center gap-4 flex-wrap">
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800/50 border border-slate-700/40">
           {gatewayError ? (
@@ -111,7 +128,18 @@ export function Dashboard() {
             {gatewayError
               ? `网关不可用: ${gatewayError}`
               : gatewayHealth?.ok
-                ? `网关正常${gatewayHealth.openClaw?.connected ? ' · OpenClaw 已连接' : ' · OpenClaw 未连接'}`
+                ? (() => {
+                    const oc = gatewayHealth.openClaw;
+                    const assistantLabel = oc?.platformConnected
+                      ? '平台配置助手'
+                      : oc?.connected
+                        ? '个人本地助手'
+                        : '未连接';
+                    const detail = oc?.platformConnected && oc?.platformUrl
+                      ? `${oc.url ?? '—'} (主) · ${oc.platformUrl} (平台)`
+                      : oc?.url ?? '—';
+                    return `网关正常 · ${assistantLabel}${oc?.connected || oc?.platformConnected ? ` · ${detail}` : ''}`;
+                  })()
                 : '正在检查…'}
           </span>
         </div>
@@ -342,6 +370,7 @@ export function Dashboard() {
               role: '-',
               did: selectedAssistant.id,
               lastActive: '-',
+              isDelisted: selectedAssistant.isDelisted,
             }}
             detail={selectedDetail}
             onClose={() => setSelectedAssistantId(null)}

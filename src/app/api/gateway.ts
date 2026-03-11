@@ -21,6 +21,10 @@ export type HealthOpenClaw = {
   connected: boolean;
   source?: "outbound" | "inbound";
   url?: string;
+  /** 平台配置 OpenClaw（如 18790）是否已连接；true 时训练场 chat 使用平台配置助手 */
+  platformConnected?: boolean;
+  /** 平台连接 URL（如 ws://localhost:18790） */
+  platformUrl?: string;
   assistantId: string;
   defaultAgentId: string;
   error?: string;
@@ -32,17 +36,19 @@ export type GatewayAssistant = {
   name: string;
   provider: "openclaw" | "sdk" | "pc" | "custom";
   status: "online" | "offline";
+  /** 是否为已下架状态 */
+  isDelisted?: boolean;
 };
 
 export type AssistantsPayload = {
   assistants: GatewayAssistant[];
 };
 
-/** 登记助手请求体 */
+/** 登记助手请求体（kind 为 openclaw 时表示由 OpenClaw Inbound 使用） */
 export type RegisterAssistantBody = {
   id: string;
   name?: string;
-  kind?: "pc" | "sdk" | "custom";
+  kind?: "pc" | "sdk" | "custom" | "openclaw";
 };
 
 /** 登记助手成功响应 */
@@ -171,6 +177,41 @@ export async function updateAssistantConfig(
   const data = (await res.json()) as { ok: boolean; id?: string; error?: string };
   if (!res.ok || !data.ok) {
     throw new Error(data.error ?? `assistants/${id}/config ${res.status}`);
+  }
+  return { ok: true, id: data.id ?? id };
+}
+
+/** 删除助手（DELETE /api/assistants/:id） */
+export async function deleteAssistant(
+  id: string
+): Promise<{ ok: true; id: string }> {
+  const res = await fetch(
+    `${GATEWAY_HTTP_URL}/api/assistants/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+  const data = (await res.json()) as { ok?: boolean; id?: string; error?: string };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error ?? `delete assistant ${res.status}`);
+  }
+  return { ok: true, id: data.id ?? id };
+}
+
+/** 更新助手元数据（下架/启用/改名，PATCH /api/assistants/:id） */
+export async function updateAssistant(
+  id: string,
+  body: { name?: string; isDelisted?: boolean }
+): Promise<{ ok: true; id: string }> {
+  const res = await fetch(
+    `${GATEWAY_HTTP_URL}/api/assistants/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+  );
+  const data = (await res.json()) as { ok?: boolean; id?: string; error?: string };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error ?? `update assistant ${res.status}`);
   }
   return { ok: true, id: data.id ?? id };
 }

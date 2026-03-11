@@ -2,7 +2,7 @@ import { useState } from 'react';
 import {
   X, Circle, Wrench, Shield, User, Coins, Zap, Clock,
   AlertTriangle, CheckCircle2, XCircle, Loader2,
-  TrendingUp, DollarSign, Activity, Lock,
+  TrendingUp, DollarSign, Activity, Lock, Target,
 } from 'lucide-react';
 import {
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -42,11 +42,12 @@ const sessionStatusStyle = {
 };
 
 type Props = {
-  assistant: { id: string; name: string; deviceType: DeviceType; status: string; role: string; did: string; lastActive: string };
+  assistant: { id: string; name: string; deviceType: DeviceType; status: string; role: string; did: string; lastActive: string; isDelisted?: boolean };
   detail: AssistantDetail | null;
   onClose: () => void;
   onEditConfig?: (assistantId: string) => void;
   onOffline?: (assistantId: string) => void;
+  onNavigateToTraining?: (assistantId: string) => void;
 };
 
 type TabId = 'overview' | 'tools' | 'constraints' | 'persona' | 'sessions';
@@ -59,7 +60,7 @@ const tabs: { id: TabId; label: string; icon: typeof Wrench }[] = [
   { id: 'sessions', label: '会话记录', icon: Clock },
 ];
 
-export function AssistantDetailDrawer({ assistant, detail, onClose, onEditConfig, onOffline }: Props) {
+export function AssistantDetailDrawer({ assistant, detail, onClose, onEditConfig, onOffline, onNavigateToTraining }: Props) {
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const hasDetail = detail !== null;
 
@@ -90,12 +91,15 @@ export function AssistantDetailDrawer({ assistant, detail, onClose, onEditConfig
             {deviceIcon[assistant.deviceType]}
           </div>
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-white truncate">{assistant.name}</h3>
               <span className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border ${statusBg[assistant.status]}`}>
                 <Circle size={5} className={`fill-current ${statusDot[assistant.status]}`} />
                 {statusLabel[assistant.status]}
               </span>
+              {assistant.isDelisted && (
+                <span className="text-[11px] px-2 py-0.5 bg-amber-500/10 text-amber-400 border border-amber-500/20 rounded-full">已下架</span>
+              )}
             </div>
             <div className="flex items-center gap-3 mt-0.5 text-xs text-slate-500">
               <span className="font-mono">{assistant.did}</span>
@@ -379,6 +383,13 @@ export function AssistantDetailDrawer({ assistant, detail, onClose, onEditConfig
 
         {/* Footer Actions */}
         <div className="px-6 py-4 border-t border-slate-700/30 flex gap-3 flex-shrink-0">
+          <button
+            onClick={() => !assistant.isDelisted && onNavigateToTraining?.(assistant.id)}
+            disabled={!!assistant.isDelisted}
+            className="flex items-center justify-center gap-2 flex-1 bg-cyan-500/10 hover:bg-cyan-500/15 text-cyan-400 border border-cyan-500/20 rounded-2xl py-2.5 text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-cyan-500/10"
+          >
+            <Target size={14} /> 进入训练场
+          </button>
           <button
             onClick={() => onEditConfig?.(assistant.id)}
             className="flex-1 border border-slate-700/40 text-slate-400 hover:text-white hover:border-slate-600 rounded-2xl py-2.5 text-sm transition-colors"

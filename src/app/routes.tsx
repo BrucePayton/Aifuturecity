@@ -16,6 +16,8 @@ import { AvatarCity } from './pages/AvatarCity';
 import { Wallet } from './pages/Wallet';
 import { Insights } from './pages/Insights';
 import { Ecosystem } from './pages/Ecosystem';
+import { TrainingGroundIndex } from './pages/TrainingGroundIndex';
+import { TrainingSession } from './pages/TrainingSession';
 
 export const router = createBrowserRouter([
   {
@@ -28,6 +30,8 @@ export const router = createBrowserRouter([
       { path: 'dashboard/assistants/new', Component: AssistantWizard },
       { path: 'dashboard/assistants/:id/config', Component: AssistantConfigPage },
       { path: 'dashboard/assistants/:id/edit', Component: RedirectEditToConfig },
+      { path: 'dashboard/training', Component: TrainingGroundIndex },
+      { path: 'dashboard/training/:assistantId', Component: TrainingSession },
       { path: 'marketplace', Component: Marketplace },
       { path: 'workspace', Component: WorkspaceList },
       { path: 'workspace/:workspaceId', Component: Workspace },

@@ -4,12 +4,13 @@ import {
   LayoutDashboard, Bot, ShoppingBag, Terminal, Globe, Wallet, BarChart3,
   Bell, Settings, ChevronRight, Zap, Circle, Plus, LogOut, User,
   PanelLeftClose, PanelLeft, X, CheckCircle2, AlertTriangle, Clock,
-  Search, Puzzle,
+  Search, Puzzle, Target,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
 const navItems = [
   { to: '/dashboard', icon: LayoutDashboard, label: '控制台', badge: null },
+  { to: '/dashboard/training', icon: Target, label: '训练场', badge: null },
   { to: '/marketplace', icon: ShoppingBag, label: '任务市场', badge: '6' },
   { to: '/workspace', icon: Terminal, label: '协作工作区', badge: null },
   { to: '/ecosystem', icon: Puzzle, label: '开放生态', badge: 'NEW' },
@@ -20,6 +21,7 @@ const navItems = [
 
 const breadcrumbMap: Record<string, string> = {
   '/dashboard': '控制台仪表盘',
+  '/dashboard/training': '训练场',
   '/dashboard/assistants': 'AI 助手管理',
   '/dashboard/assistants/new': '接入 AI 助手',
   '/marketplace': '任务市场',
@@ -59,6 +61,7 @@ export function Layout() {
   const getBreadcrumb = () => {
     const path = location.pathname;
     if (path.startsWith('/workspace/')) return '协作工作区';
+    if (/^\/dashboard\/training\/[^/]+$/.test(path)) return '训练场';
     if (/^\/dashboard\/assistants\/[^/]+\/config$/.test(path)) return '助手配置';
     if (/^\/dashboard\/assistants\/[^/]+\/edit$/.test(path)) return '编辑 AI 助手';
     return breadcrumbMap[path] || '控制台';

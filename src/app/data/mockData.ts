@@ -1,6 +1,9 @@
 // ──────────────────────────────────────────────────
 //  AIFutureCity — Mock Data
 // ──────────────────────────────────────────────────
+// 说明：助手列表已使用 GET /api/assistants，本文件中的 mockAssistants 未再用于列表。
+// assistantDetails、skills、tools 等仍用于详情/配置/训练场等界面中 API 尚未提供的字段，
+// 待 GET /api/assistants/:id/config 等接口就绪后可逐步移除或改为从接口拉取。
 
 export type DeviceType = 'pc' | 'mobile' | 'raspberry-pi' | 'car' | 'camera' | 'openclaw';
 export type AssistantStatus = 'online' | 'offline' | 'tasking' | 'warning';

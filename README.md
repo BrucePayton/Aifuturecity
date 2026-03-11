@@ -25,7 +25,7 @@ pnpm dev
    - `VITE_GATEWAY_WS_URL=`  
    并确保 `vite.config.ts` 中已配置 `/api`、`/healthz`、`/ws` 代理到 `http://localhost:3001`。此时前端通过开发服务器同源访问，由 Vite 转发到网关。
 
-4. **检查联通**：启动网关后再启动本前端，打开控制台仪表盘，顶部会显示「网关正常」或「OpenClaw 已连接/未连接」；助手列表来自 `GET /api/assistants`，登记助手通过向导提交至 `POST /api/assistants/register`。
+4. **检查联通**：启动网关后再启动本前端，打开控制台仪表盘。顶部状态条使用 `GET /healthz`，显示「网关正常」及接入类型：「平台配置助手」（`openClaw.platformConnected`）、「个人本地助手」（仅主连接）或「未连接」。助手列表来自 `GET /api/assistants`，登记助手通过向导提交至 `POST /api/assistants/register`。接口与类型定义见本仓库 `docs/frontend-api-contract.md`，开发待办见 `docs/frontend-todo-checklist.md`。
 
 **参考文档**（ai-future-city 仓库）：
 - [frontend-api-contract.md](https://github.com/.../blob/main/docs/frontend-api-contract.md) — 前端与网关 HTTP/WebSocket 接口契约
