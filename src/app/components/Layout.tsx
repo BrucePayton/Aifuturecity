@@ -1,10 +1,10 @@
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router';
 import { useState, useRef, useEffect } from 'react';
 import {
-  LayoutDashboard, Bot, ShoppingBag, Terminal, Globe, Wallet, BarChart3,
+  LayoutDashboard, Bot, ShoppingBag, ShoppingCart, Terminal, Globe, Wallet, BarChart3,
   Bell, Settings, ChevronRight, Zap, Circle, Plus, LogOut, User,
   PanelLeftClose, PanelLeft, X, CheckCircle2, AlertTriangle, Clock,
-  Search, Puzzle, Target,
+  Search, Puzzle, Target, ArrowUpDown, ArrowUpCircle, ArrowDownCircle,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -12,9 +12,12 @@ const navItems = [
   { to: '/dashboard', icon: LayoutDashboard, label: '控制台', badge: null },
   { to: '/dashboard/training', icon: Target, label: '训练场', badge: null },
   { to: '/marketplace', icon: ShoppingBag, label: '任务市场', badge: '6' },
+  { to: '/skill-store', icon: ShoppingCart, label: '技能商店', badge: null },
   { to: '/workspace', icon: Terminal, label: '协作工作区', badge: null },
   { to: '/ecosystem', icon: Puzzle, label: '开放生态', badge: 'NEW' },
   { to: '/wallet', icon: Wallet, label: '钱包收益', badge: null },
+  { to: '/topup', icon: ArrowUpCircle, label: '充值', badge: null },
+  { to: '/withdraw', icon: ArrowDownCircle, label: '提现', badge: null },
   { to: '/insights', icon: BarChart3, label: '平台洞察', badge: null },
   { to: '/avatar', icon: Globe, label: '虚拟城市', badge: '★' },
 ];
@@ -25,9 +28,12 @@ const breadcrumbMap: Record<string, string> = {
   '/dashboard/assistants': 'AI 助手管理',
   '/dashboard/assistants/new': '接入 AI 助手',
   '/marketplace': '任务市场',
+  '/skill-store': '技能商店',
   '/workspace': '协作工作区',
   '/avatar': '虚拟城市',
   '/wallet': '钱包收益',
+  '/topup': '充值',
+  '/withdraw': '提现',
   '/insights': '平台洞察',
   '/ecosystem': '开放生态',
 };

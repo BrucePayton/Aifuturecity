@@ -8,6 +8,9 @@ function RedirectEditToConfig() {
 import { Dashboard } from './pages/Dashboard';
 import { AssistantManage } from './pages/AssistantManage';
 import { Marketplace } from './pages/Marketplace';
+import { SkillStore } from './pages/SkillStore';
+import { TopUpPage } from './pages/TopUpPage';
+import { WithdrawPage } from './pages/WithdrawPage';
 import { AssistantWizard } from './pages/AssistantWizard';
 import { AssistantConfigPage } from './pages/AssistantConfigPage';
 import { WorkspaceList } from './pages/WorkspaceList';
@@ -33,6 +36,9 @@ export const router = createBrowserRouter([
       { path: 'dashboard/training', Component: TrainingGroundIndex },
       { path: 'dashboard/training/:assistantId', Component: TrainingSession },
       { path: 'marketplace', Component: Marketplace },
+      { path: 'skill-store', Component: SkillStore },
+      { path: 'topup', Component: TopUpPage },
+      { path: 'withdraw', Component: WithdrawPage },
       { path: 'workspace', Component: WorkspaceList },
       { path: 'workspace/:workspaceId', Component: Workspace },
       { path: 'avatar', Component: AvatarCity },
