@@ -21,6 +21,10 @@ import { Insights } from './pages/Insights';
 import { Ecosystem } from './pages/Ecosystem';
 import { TrainingGroundIndex } from './pages/TrainingGroundIndex';
 import { TrainingSession } from './pages/TrainingSession';
+import { TeamPage } from './pages/TeamPage';
+import { ClusterPage } from './pages/ClusterPage';
+import { QueuePage } from './pages/QueuePage';
+import { TaskDetailPage } from './pages/TaskDetailPage';
 
 export const router = createBrowserRouter([
   {
@@ -45,6 +49,10 @@ export const router = createBrowserRouter([
       { path: 'wallet', Component: Wallet },
       { path: 'insights', Component: Insights },
       { path: 'ecosystem', Component: Ecosystem },
+      { path: 'teams', Component: TeamPage },
+      { path: 'cluster', Component: ClusterPage },
+      { path: 'queue', Component: QueuePage },
+      { path: 'tasks/:taskId', Component: TaskDetailPage },
     ],
   },
 ]);
