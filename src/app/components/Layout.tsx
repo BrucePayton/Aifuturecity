@@ -5,6 +5,7 @@ import {
   Bell, Settings, ChevronRight, Zap, Circle, Plus, LogOut, User,
   PanelLeftClose, PanelLeft, X, CheckCircle2, AlertTriangle, Clock,
   Search, Puzzle, Target, ArrowUpDown, ArrowUpCircle, ArrowDownCircle,
+  Users, Server, ListOrdered,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -13,6 +14,9 @@ const navItems = [
   { to: '/dashboard/training', icon: Target, label: '训练场', badge: null },
   { to: '/marketplace', icon: ShoppingBag, label: '任务市场', badge: '6' },
   { to: '/skill-store', icon: ShoppingCart, label: '技能商店', badge: null },
+  { to: '/teams', icon: Users, label: '团队管理', badge: null },
+  { to: '/cluster', icon: Server, label: '集群管理', badge: null },
+  { to: '/queue', icon: ListOrdered, label: '任务队列', badge: null },
   { to: '/workspace', icon: Terminal, label: '协作工作区', badge: null },
   { to: '/ecosystem', icon: Puzzle, label: '开放生态', badge: 'NEW' },
   { to: '/wallet', icon: Wallet, label: '钱包收益', badge: null },
@@ -29,6 +33,9 @@ const breadcrumbMap: Record<string, string> = {
   '/dashboard/assistants/new': '接入 AI 助手',
   '/marketplace': '任务市场',
   '/skill-store': '技能商店',
+  '/teams': '团队管理',
+  '/cluster': '集群管理',
+  '/queue': '任务队列',
   '/workspace': '协作工作区',
   '/avatar': '虚拟城市',
   '/wallet': '钱包收益',

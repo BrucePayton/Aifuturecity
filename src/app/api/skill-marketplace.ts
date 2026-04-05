@@ -62,6 +62,62 @@ export interface SkillListQuery {
 
 export type OrderStatus = "pending" | "paid" | "completed" | "cancelled" | "refunded";
 
+export type TaskStatus = "pending" | "matched" | "doing" | "done" | "cancelled";
+export type MatchMode = "auto" | "抢单" | "派单";
+
+export interface Task {
+  id: string;
+  tenantId: string;
+  skillId?: string;
+  creatorId: string;
+  assignedTenantId?: string;
+  assignedUserId?: string;
+  title: string;
+  description?: string;
+  requiredSkills: string[];
+  budget?: number;
+  deadline?: string;
+  status: TaskStatus;
+  matchMode: MatchMode;
+  openclawConfig?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskInput {
+  title: string;
+  description?: string;
+  requiredSkills?: string[];
+  skillId?: string;
+  budget?: number;
+  deadline?: string;
+  matchMode?: MatchMode;
+  creatorId: string;
+  tenantId?: string;
+}
+
+export type TenantType = "individual" | "team" | "enterprise";
+export type TenantPlan = "free" | "pro" | "enterprise";
+export type TenantStatus = "active" | "suspended" | "deleted";
+
+export interface Tenant {
+  id: string;
+  name: string;
+  slug: string;
+  type: TenantType;
+  plan: TenantPlan;
+  status: TenantStatus;
+  openclawConfig?: {
+    type: "platform" | "self-hosted";
+    url?: string;
+    instanceType?: string;
+  };
+  settings?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Order {
   id: string;
   skillId: string;
@@ -201,6 +257,130 @@ class SkillMarketplaceApi {
     });
   }
 
+  // Tasks API (任务派发)
+  async createTask(input: {
+    title: string;
+    description?: string;
+    requiredSkills?: string[];
+    skillId?: string;
+    budget?: number;
+    deadline?: string;
+    matchMode?: "auto" | "抢单" | "派单";
+    creatorId: string;
+    tenantId?: string;
+  }): Promise<Task> {
+    return this.request<Task>("/api/tasks", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async listTasks(query: {
+    status?: string;
+    creatorId?: string;
+    assignedUserId?: string;
+    skillId?: string;
+    tenantId?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<PaginatedResponse<Task>> {
+    const params = new URLSearchParams();
+    if (query.status) params.set("status", query.status);
+    if (query.creatorId) params.set("creatorId", query.creatorId);
+    if (query.assignedUserId) params.set("assignedUserId", query.assignedUserId);
+    if (query.skillId) params.set("skillId", query.skillId);
+    if (query.tenantId) params.set("tenantId", query.tenantId);
+    if (query.limit) params.set("limit", String(query.limit));
+    if (query.offset) params.set("offset", String(query.offset));
+
+    const endpoint = `/api/tasks${params.toString() ? `?${params}` : ""}`;
+    return this.request<PaginatedResponse<Task>>(endpoint);
+  }
+
+  async getAvailableTasks(tenantId?: string, requiredSkills?: string[], maxBudget?: number): Promise<Task[]> {
+    const params = new URLSearchParams();
+    if (tenantId) params.set("tenantId", tenantId);
+    if (requiredSkills?.length) params.set("requiredSkills", requiredSkills.join(","));
+    if (maxBudget) params.set("maxBudget", String(maxBudget));
+
+    const endpoint = `/api/tasks/available${params.toString() ? `?${params}` : ""}`;
+    return this.request<Task[]>(endpoint);
+  }
+
+  async claimTask(taskId: string, userId: string, tenantId?: string): Promise<Task> {
+    return this.request<Task>(`/api/tasks/${taskId}/claim`, {
+      method: "POST",
+      body: JSON.stringify({ userId, tenantId }),
+    });
+  }
+
+  async assignTask(taskId: string, assignedUserId: string, assignedTenantId?: string, tenantId?: string): Promise<Task> {
+    return this.request<Task>(`/api/tasks/${taskId}/assign`, {
+      method: "POST",
+      body: JSON.stringify({ assignedUserId, assignedTenantId, tenantId }),
+    });
+  }
+
+  async matchTask(taskId: string, tenantId?: string): Promise<{
+    taskId: string;
+    matched: boolean;
+    candidates: Array<{ userId: string; displayName: string; skillId: string; rating: number; matchScore: number }>;
+    topCandidate?: { userId: string; displayName: string };
+  }> {
+    return this.request<any>(`/api/tasks/${taskId}/match`, {
+      method: "POST",
+      body: JSON.stringify({ tenantId }),
+    });
+  }
+
+  async updateTaskStatus(taskId: string, status: string, result?: Record<string, unknown>, tenantId?: string): Promise<Task> {
+    return this.request<Task>(`/api/tasks/${taskId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, result, tenantId }),
+    });
+  }
+
+  // Tenants API (租户管理)
+  async createTenant(input: { name: string; slug?: string; type?: string; plan?: string }): Promise<Tenant> {
+    return this.request<Tenant>("/api/tenants", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async getTenant(tenantId: string): Promise<Tenant> {
+    return this.request<Tenant>(`/api/tenants/${tenantId}`);
+  }
+
+  async updateTenant(tenantId: string, updates: Partial<{ name: string; type: string; plan: string; status: string }>): Promise<Tenant> {
+    return this.request<Tenant>(`/api/tenants/${tenantId}`, {
+      method: "PATCH",
+      body: JSON.stringify(updates),
+    });
+  }
+
+  async configureTenantOpenClaw(tenantId: string, config: { type: string; url?: string; token?: string; instanceType?: string }): Promise<Tenant> {
+    return this.request<Tenant>(`/api/tenants/${tenantId}/openclaw`, {
+      method: "POST",
+      body: JSON.stringify(config),
+    });
+  }
+
+  async getTenantOpenClawStatus(tenantId: string): Promise<{ configured: boolean; type: string; url?: string; instanceType: string }> {
+    return this.request<any>(`/api/tenants/${tenantId}/openclaw`);
+  }
+
+  async addUserToTenant(tenantId: string, userId: string, displayName?: string): Promise<{ tenantId: string; userId: string; displayName: string }> {
+    return this.request<any>(`/api/tenants/${tenantId}/users`, {
+      method: "POST",
+      body: JSON.stringify({ userId, displayName }),
+    });
+  }
+
+  async listTenantUsers(tenantId: string): Promise<Array<{ id: string; tenantId: string; externalId?: string; displayName: string }>> {
+    return this.request<any>(`/api/tenants/${tenantId}/users`);
+  }
+
   // Orders API
   async createOrder(input: OrderInput): Promise<Order> {
     return this.request<Order>("/api/orders", {
@@ -323,6 +503,200 @@ class SkillMarketplaceApi {
       body: JSON.stringify(params),
     });
   }
+
+  // ========================================
+  // Team API (临时组队)
+  // ========================================
+
+  async createTeam(input: TeamInput): Promise<Team> {
+    return this.request<Team>("/api/teams", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async listUserTeams(userId: string): Promise<Team[]> {
+    return this.request<Team[]>(`/api/teams?userId=${userId}`);
+  }
+
+  async getTeam(teamId: string): Promise<Team> {
+    return this.request<Team>(`/api/teams/${teamId}`);
+  }
+
+  async updateTeam(teamId: string, updates: { name?: string; description?: string }, userId: string): Promise<Team> {
+    return this.request<Team>(`/api/teams/${teamId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ ...updates, userId }),
+    });
+  }
+
+  async dissolveTeam(teamId: string, userId: string): Promise<void> {
+    return this.request<void>(`/api/teams/${teamId}`, {
+      method: "DELETE",
+      body: JSON.stringify({ userId }),
+    });
+  }
+
+  async joinTeamByCode(inviteCode: string, userId: string): Promise<TeamMember> {
+    return this.request<TeamMember>("/api/teams/join", {
+      method: "POST",
+      body: JSON.stringify({ inviteCode, userId }),
+    });
+  }
+
+  async listTeamMembers(teamId: string): Promise<TeamMember[]> {
+    return this.request<TeamMember[]>(`/api/teams/${teamId}/members`);
+  }
+
+  async inviteTeamMember(teamId: string, userId: string, role?: TeamMemberRole): Promise<TeamMember> {
+    return this.request<TeamMember>(`/api/teams/${teamId}/members`, {
+      method: "POST",
+      body: JSON.stringify({ userId, role }),
+    });
+  }
+
+  async removeTeamMember(teamId: string, targetUserId: string, requesterId: string): Promise<void> {
+    return this.request<void>(`/api/teams/${teamId}/members/${targetUserId}`, {
+      method: "DELETE",
+      body: JSON.stringify({ requesterId }),
+    });
+  }
+
+  async leaveTeam(teamId: string, userId: string): Promise<void> {
+    return this.request<void>(`/api/teams/${teamId}/leave`, {
+      method: "POST",
+      body: JSON.stringify({ userId }),
+    });
+  }
+
+  async acceptTeamInvite(teamId: string, userId: string): Promise<TeamMember> {
+    return this.request<TeamMember>(`/api/teams/${teamId}/accept`, {
+      method: "POST",
+      body: JSON.stringify({ userId }),
+    });
+  }
+
+  async transferTeamOwnership(teamId: string, currentOwnerId: string, newOwnerId: string): Promise<void> {
+    return this.request<void>(`/api/teams/${teamId}/transfer`, {
+      method: "POST",
+      body: JSON.stringify({ currentOwnerId, newOwnerId }),
+    });
+  }
+
+  // ========================================
+  // Cluster API (OpenClaw 集群管理)
+  // ========================================
+
+  async registerClusterInstance(input: OpenClawInstanceInput): Promise<OpenClawInstance> {
+    return this.request<OpenClawInstance>("/api/cluster/instances", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async listClusterInstances(tenantId?: string, status?: OpenClawInstanceStatus): Promise<OpenClawInstance[]> {
+    const params = new URLSearchParams();
+    if (tenantId) params.set("tenantId", tenantId);
+    if (status) params.set("status", status);
+    const endpoint = `/api/cluster/instances${params.toString() ? `?${params}` : ""}`;
+    return this.request<OpenClawInstance[]>(endpoint);
+  }
+
+  async getClusterInstance(instanceId: string): Promise<OpenClawInstance> {
+    return this.request<OpenClawInstance>(`/api/cluster/instances/${instanceId}`);
+  }
+
+  async clusterInstanceHeartbeat(instanceId: string): Promise<boolean> {
+    return this.request<boolean>(`/api/cluster/instances/${instanceId}/heartbeat`, {
+      method: "POST",
+    });
+  }
+
+  async updateClusterInstanceLoad(instanceId: string, load: number): Promise<void> {
+    return this.request<void>(`/api/cluster/instances/${instanceId}/load`, {
+      method: "POST",
+      body: JSON.stringify({ load }),
+    });
+  }
+
+  async setClusterInstanceStatus(instanceId: string, status: OpenClawInstanceStatus): Promise<void> {
+    return this.request<void>(`/api/cluster/instances/${instanceId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    });
+  }
+
+  async deregisterClusterInstance(instanceId: string): Promise<void> {
+    return this.request<void>(`/api/cluster/instances/${instanceId}`, {
+      method: "DELETE",
+    });
+  }
+
+  async getClusterStats(tenantId?: string): Promise<ClusterStats> {
+    const endpoint = tenantId ? `/api/cluster/stats?tenantId=${tenantId}` : "/api/cluster/stats";
+    return this.request<ClusterStats>(endpoint);
+  }
+
+  async getAvailableInstance(tenantId?: string): Promise<OpenClawInstance | null> {
+    const endpoint = tenantId ? `/api/cluster/available?tenantId=${tenantId}` : "/api/cluster/available";
+    return this.request<OpenClawInstance | null>(endpoint);
+  }
+
+  async assignTaskToInstance(requiredSkills?: string[], preferredRegion?: string): Promise<OpenClawInstance | null> {
+    return this.request<OpenClawInstance | null>("/api/cluster/assign", {
+      method: "POST",
+      body: JSON.stringify({ requiredSkills, preferredRegion }),
+    });
+  }
+
+  async releaseTaskFromInstance(instanceId: string): Promise<void> {
+    return this.request<void>("/api/cluster/release", {
+      method: "POST",
+      body: JSON.stringify({ instanceId }),
+    });
+  }
+
+  // ========================================
+  // Queue API (异步任务队列)
+  // ========================================
+
+  async enqueueTask(input: TaskQueueInput): Promise<QueuedTask> {
+    return this.request<QueuedTask>("/api/queue", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async getQueueTask(taskId: string): Promise<QueuedTask> {
+    return this.request<QueuedTask>(`/api/queue/${taskId}`);
+  }
+
+  async listQueueTasks(tenantId?: string, status?: TaskQueueStatus, limit = 20, offset = 0): Promise<QueuedTask[]> {
+    const params = new URLSearchParams();
+    if (tenantId) params.set("tenantId", tenantId);
+    if (status) params.set("status", status);
+    params.set("limit", String(limit));
+    params.set("offset", String(offset));
+    return this.request<QueuedTask[]>(`/api/queue?${params}`);
+  }
+
+  async getQueueStats(tenantId?: string): Promise<TaskQueueStats> {
+    const endpoint = tenantId ? `/api/queue/stats?tenantId=${tenantId}` : "/api/queue/stats";
+    return this.request<TaskQueueStats>(endpoint);
+  }
+
+  async cancelQueueTask(taskId: string): Promise<void> {
+    return this.request<void>(`/api/queue/${taskId}`, {
+      method: "DELETE",
+    });
+  }
+
+  async processNextTask(tenantId?: string): Promise<boolean> {
+    return this.request<boolean>("/api/queue/process", {
+      method: "POST",
+      body: JSON.stringify({ tenantId }),
+    });
+  }
 }
 
 // ========================================
@@ -390,6 +764,127 @@ export const CURRENCIES = [
   { value: "CNY", label: "人民币 (¥)", symbol: "¥" },
   { value: "USD", label: "美元 ($)", symbol: "$" },
 ];
+
+// ========================================
+// Team Types (临时组队)
+// ========================================
+
+export type TeamStatus = "active" | "completed" | "dissolved";
+export type TeamMemberRole = "owner" | "admin" | "member";
+
+export interface Team {
+  id: string;
+  tenantId: string | null;
+  name: string;
+  description: string | null;
+  ownerId: string;
+  status: TeamStatus;
+  taskId: string | null;
+  maxMembers: number;
+  inviteCode: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeamMember {
+  id: string;
+  teamId: string;
+  userId: string;
+  role: TeamMemberRole;
+  status: "active" | "invited" | "left";
+  joinedAt: string;
+}
+
+export interface TeamInput {
+  name: string;
+  description?: string;
+  ownerId: string;
+  taskId?: string;
+  maxMembers?: number;
+  tenantId?: string;
+}
+
+// ========================================
+// Cluster Types (OpenClaw 集群)
+// ========================================
+
+export type OpenClawInstanceType = "platform" | "self-hosted" | "temporary";
+export type OpenClawInstanceStatus = "online" | "offline" | "busy" | "maintenance";
+
+export interface OpenClawInstance {
+  id: string;
+  tenantId: string | null;
+  name: string;
+  type: OpenClawInstanceType;
+  status: OpenClawInstanceStatus;
+  url: string;
+  capacity: number;
+  currentLoad: number;
+  region?: string;
+  lastHeartbeat: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OpenClawInstanceInput {
+  name: string;
+  type: OpenClawInstanceType;
+  url: string;
+  token?: string;
+  capacity?: number;
+  region?: string;
+  tenantId?: string;
+}
+
+export interface ClusterStats {
+  total: number;
+  online: number;
+  offline: number;
+  busy: number;
+  totalCapacity: number;
+  totalLoad: number;
+}
+
+// ========================================
+// Queue Types (异步任务队列)
+// ========================================
+
+export type TaskQueueStatus = "pending" | "processing" | "completed" | "failed" | "cancelled";
+export type TaskType = "openclaw_dispatch" | "skill_purchase" | "match_algorithm" | "payment_process" | "notification";
+
+export interface QueuedTask {
+  id: string;
+  tenantId: string | null;
+  type: TaskType;
+  status: TaskQueueStatus;
+  payload: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  error?: string;
+  priority: number;
+  scheduledAt: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  retryCount: number;
+  maxRetries: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskQueueInput {
+  type: TaskType;
+  payload: Record<string, unknown>;
+  priority?: number;
+  scheduledAt?: string;
+  maxRetries?: number;
+  tenantId?: string;
+}
+
+export interface TaskQueueStats {
+  pending: number;
+  processing: number;
+  completed: number;
+  failed: number;
+}
 
 // 导出单例
 export const skillMarketplaceApi = new SkillMarketplaceApi();
