@@ -117,6 +117,8 @@ const detail = oc.platformConnected && oc.platformUrl
 | `provider` | string | `openclaw` \| `sdk` \| `pc` \| `custom` |
 | `status` | string | `online` \| `offline` |
 
+**助手在线/离线状态与刷新**：助手的 `status` 由网关根据设备连接与 Inbound 心跳决定（如 Inbound 注册即 online，断开即 offline）。前端应通过 **定时拉取** `GET /api/assistants` 或 `GET /healthz`，或建立 WebSocket 后通过 `assistants.list` / `health` RPC 获取最新状态，以保持列表与状态条与实例连接实时一致；仅加载一次而不刷新会导致接入后仍显示离线。
+
 ---
 
 ### POST /api/assistants/register
@@ -135,7 +137,7 @@ const detail = oc.platformConnected && oc.platformUrl
 
 - `id`：必填。
 - `name`：可选。
-- `kind`：可选，`pc` | `sdk` | `custom`，默认 `pc`。
+- `kind`：可选，`pc` | `sdk` | `custom` | `openclaw`，默认 `pc`。若助手将由 OpenClaw Inbound 使用，可传 `kind: "openclaw"`。
 
 **响应**（200）：
 
@@ -227,10 +229,29 @@ const detail = oc.platformConnected && oc.platformUrl
 | `assistants.register` | 登记助手 | `{ id, name?, kind? }` | `{ ok: true, id }` |
 | `openclaw.status` | OpenClaw 状态 | `{}` | 同 /healthz 中的 openClaw |
 | `openclaw.agents.list` | OpenClaw 代理列表 | `{}` | 原始 agents 列表 |
-| `openclaw.tasks.dispatch` | 派发任务 | `{ prompt, workspaceId?, assistantId?, taskId? }` | 任务结果 |
-| `openclaw.chat.send` | 发送聊天 | `{ sessionKey?, message?, idempotencyKey?, usePlatformPersona? }` | 流式结果通过 event 回传。传 `usePlatformPersona: true` 或 `sessionKey` 以 `training-` 开头时，使用平台人格 OpenClaw（18790）；否则使用主连接（18789）。 |
+| `tasks.dispatch` | 派发任务（与 OpenClaw 解耦的聚合入口） | `{ prompt, workspaceId?, assistantId?, taskId?, taskPrice? }` | 成功：`{ accepted: true, provider, dispatch? \| plan? }`。策略拒绝：`{ accepted: false, provider: "policy", code, error }`（`code` 如 `CONSTRAINT_BLOCKED`、`COST_LIMIT`、`PRICE_TOO_LOW`）。 |
+| `openclaw.tasks.dispatch` | 直连 OpenClaw 派发 | 同上 + `taskPrice?` | 成功为 OpenClaw 返回体；若触发助手策略（约束 / 月度 Token / 最低价）则 WS 返回 `ok: false`，`message` 以 `CONSTRAINT_BLOCKED:`、`COST_LIMIT:`、`PRICE_TOO_LOW:` 开头。 |
+| `openclaw.chat.send` | 发送聊天 | `{ sessionKey?, message?, idempotencyKey?, usePlatformPersona?, assistantId?, taskPrice? }` | 流式结果通过 event 回传。`sessionKey` 以 `training-` 开头时从后缀解析 `assistantId`；亦可显式传 `assistantId`。若配置了 Persona，会前缀到 message。策略拒绝时同 `openclaw.tasks.dispatch`。传 `usePlatformPersona: true` 或 `sessionKey` 以 `training-` 开头时，使用平台人格 OpenClaw（18790）；否则使用主连接（18789）。 |
 | `workspace.list` | 工作区列表 | `{}` | `{ workspaces: [...] }` |
 | `tools.list` | 平台工具列表 | `{}` | `{ tools: [...] }` |
+| `orchestration.runs.list` | 编排批次列表（Run + Task DAG + Dispatch + Mailbox + NeedsYou） | `{ workspaceId? }` | `{ runs: OrchestrationRunSnapshot[] }`（同 `GET /api/orchestration/runs`） |
+| `orchestration.runs.get` | 获取单次编排快照 | `{ runId }` | `OrchestrationRunSnapshot`（同 `GET /api/orchestration/runs/:runId`） |
+| `orchestration.runs.create` | 新建 DAG 编排批次 | `{ title, goal?, workspaceId?, repository?, baseBranch?, tasks? }` | `OrchestrationRunSnapshot`（同 `POST /api/orchestration/runs`） |
+| `orchestration.dispatches.start` | 分配 Worktree 租约并启动异构 Worker | `{ runId, taskId, agentDialect?, effort?, worktreeMode?, hostPlacement?, keepOpen? }` | `{ dispatch, snapshot }`（同 `POST /api/orchestration/runs/:runId/dispatches`） |
+| `orchestration.dispatches.done` | 提交自证回执结算任务（门禁失败禁止标记 settled，通过则自动蒸馏 `MEMORY.md`） | `{ dispatchId, commitSha, gateCommand, gatePassed, summary, memoryRuleExtracted? }` | `OrchestrationRunSnapshot`（同 `POST /api/orchestration/dispatches/:dispatchId/done`） |
+| `orchestration.dispatches.escalate` | 存活感知异常升级（区分 `lost` 存活未知防双写 vs `exited` 确认退出） | `{ dispatchId, stopReason: "exited" \| "lost" \| "policy_blocked", detail }` | `OrchestrationRunSnapshot`（同 `POST /api/orchestration/dispatches/:dispatchId/escalate`） |
+| `orchestration.dispatches.retry` | 安全重派（当 `liveness === "unverifiable"` 时默认拒绝重放） | `{ dispatchId, forceAfterHumanLivenessConfirm? }` | `{ dispatch, snapshot }`（同 `POST /api/orchestration/dispatches/:dispatchId/retry`） |
+| `orchestration.mail.send` | 发送反应式唤醒信箱帧（`status` 不唤醒且受 24h Mail Hold 锁保护；向 `closed` Worker 发信自动原址复活） | `{ runId, dispatchId?, from?, to?, type, subject?, body }` | `{ mail, snapshot }`（同 `POST /api/orchestration/mail`） |
+| `orchestration.mail.reply` | 回复 `Needs You` 决策门禁并释放 24h Mail Hold 唤醒 Worker | `{ mailId, body, from? }` | `{ mail, snapshot }`（同 `POST /api/orchestration/mail/:mailId/reply`） |
+| `orchestration.needsYou.list` | 查询全局待人工决策门禁队列 | `{ status?: "open" \| "resolved" }` | `{ items: NeedsYouItem[] }`（同 `GET /api/orchestration/needs-you`） |
+
+派发与聊天会按助手配置**预填 Persona**、校验 **constraints（deny 规则）**、**月度 Token 上限**（`monthlyTokenLimitM` vs `tokenUsedThisMonthM`，成功后粗估累加用量），以及可选的 **`taskPrice` vs `minAcceptPrice`**。
+
+---
+
+## 租户与鉴权
+
+当前网关采用**单租户**（默认租户），不解析请求身份，前端无需携带任何鉴权或租户 Header。后续启用多租户/用户解析时，将要求请求头或 WS 参数中携带身份信息；届时主前端仓库（AIFutureCity-Web/Aifuturecity）中的 `docs/gateway-auth-and-tenant.md` 会说明请求约定与前端需配合的鉴权、租户传递方式。
 
 ---
 
