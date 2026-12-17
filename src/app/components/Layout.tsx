@@ -5,9 +5,10 @@ import {
   Bell, Settings, ChevronRight, Zap, Circle, Plus, LogOut, User,
   PanelLeftClose, PanelLeft, X, CheckCircle2, AlertTriangle, Clock,
   Search, Puzzle, Target, ArrowUpDown, ArrowUpCircle, ArrowDownCircle,
-  Users, Server, ListOrdered,
+  Users, Server, ListOrdered, KeyRound, RefreshCw,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { useAuth } from '../context/AuthContext';
 
 const navItems = [
   { to: '/dashboard', icon: LayoutDashboard, label: '控制台', badge: null },
@@ -56,15 +57,26 @@ export function Layout() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
+  const [showTenantPopover, setShowTenantPopover] = useState(false);
+  const { token, tenantId, userId, setTenantId, refreshDevToken } = useAuth();
+  const [tenantDraft, setTenantDraft] = useState(tenantId);
   const navigate = useNavigate();
   const location = useLocation();
   const notifRef = useRef<HTMLDivElement>(null);
+  const tenantRef = useRef<HTMLDivElement>(null);
 
-  // Close notifications on outside click
+  useEffect(() => {
+    setTenantDraft(tenantId);
+  }, [tenantId]);
+
+  // Close notifications / tenant popover on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
         setShowNotifications(false);
+      }
+      if (tenantRef.current && !tenantRef.current.contains(e.target as Node)) {
+        setShowTenantPopover(false);
       }
     };
     document.addEventListener('mousedown', handler);
@@ -74,6 +86,7 @@ export function Layout() {
   const getBreadcrumb = () => {
     const path = location.pathname;
     if (path.startsWith('/workspace/')) return '协作工作区';
+    if (path.startsWith('/tasks/')) return '任务详情';
     if (/^\/dashboard\/training\/[^/]+$/.test(path)) return '训练场';
     if (/^\/dashboard\/assistants\/[^/]+\/config$/.test(path)) return '助手配置';
     if (/^\/dashboard\/assistants\/[^/]+\/edit$/.test(path)) return '编辑 AI 助手';
@@ -330,6 +343,75 @@ export function Layout() {
                         查看全部通知
                       </button>
                     </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* Tenant & JWT Context Switcher */}
+            <div className="relative" ref={tenantRef}>
+              <button
+                type="button"
+                onClick={() => setShowTenantPopover((v) => !v)}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-800/40 hover:bg-slate-800/70 border border-slate-700/40 rounded-xl text-xs text-slate-300 transition-colors"
+                title={`当前租户: ${tenantId} · 用户: ${userId}`}
+              >
+                <KeyRound size={13} className={token ? 'text-emerald-400' : 'text-amber-400'} />
+                <span className="font-mono max-w-[110px] truncate">{tenantId}</span>
+              </button>
+
+              <AnimatePresence>
+                {showTenantPopover && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -5, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -5, scale: 0.97 }}
+                    className="absolute right-0 top-11 w-80 bg-[#0a1020] border border-slate-700/50 rounded-2xl shadow-2xl p-4 space-y-3 z-50"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-white">租户与网关鉴权上下文</span>
+                      <span
+                        className={`text-[10px] px-2 py-0.5 rounded-full ${
+                          token
+                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                            : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                        }`}
+                      >
+                        {token ? 'JWT 已就绪' : '未签发 Token'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono truncate">
+                      用户: {userId}
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] text-slate-400">切换 X-Tenant-Id</label>
+                      <div className="flex gap-1.5">
+                        <input
+                          value={tenantDraft}
+                          onChange={(e) => setTenantDraft(e.target.value)}
+                          placeholder="输入租户 UUID 或别名"
+                          className="flex-1 bg-slate-950 border border-slate-700/60 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none focus:border-cyan-500/50"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void setTenantId(tenantDraft);
+                            setShowTenantPopover(false);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-xs"
+                        >
+                          应用
+                        </button>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void refreshDevToken()}
+                      className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 text-slate-200 text-xs transition-colors"
+                    >
+                      <RefreshCw size={12} />
+                      重新签发 Dev Token
+                    </button>
                   </motion.div>
                 )}
               </AnimatePresence>

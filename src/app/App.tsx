@@ -1,5 +1,8 @@
 import { useEffect } from 'react';
 import { RouterProvider } from 'react-router';
+import { Toaster } from 'sonner';
+import { AuthProvider } from './context/AuthContext';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { router } from './routes';
 
 export default function App() {
@@ -8,5 +11,12 @@ export default function App() {
     document.body.style.background = '#060b18';
   }, []);
 
-  return <RouterProvider router={router} />;
+  return (
+    <ErrorBoundary>
+      <AuthProvider>
+        <RouterProvider router={router} />
+        <Toaster theme="dark" richColors position="top-right" />
+      </AuthProvider>
+    </ErrorBoundary>
+  );
 }

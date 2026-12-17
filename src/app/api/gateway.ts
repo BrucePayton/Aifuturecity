@@ -1,18 +1,14 @@
 /**
  * AIFutureCity 网关客户端：HTTP + WebSocket RPC
  * 对接 ai-future-city backend/gateway（/healthz、/api/overview、/api/openclaw/agents、/ws）
+ *
+ * P0 收口：HTTP 统一走 `apiFetch`（自动携带 JWT 与租户头），WS 统一复用 `wsHub` 单例连接。
  */
 
-const envHttp = import.meta.env.VITE_GATEWAY_HTTP_URL as string | undefined;
-const envWs = import.meta.env.VITE_GATEWAY_WS_URL as string | undefined;
-export const GATEWAY_HTTP_URL =
-  envHttp === "" ? "" : (envHttp || "http://localhost:3001");
-export const GATEWAY_WS_URL =
-  envWs === ""
-    ? (typeof location !== "undefined"
-        ? `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`
-        : "ws://localhost:3001/ws")
-    : (envWs || "ws://localhost:3001/ws");
+import { apiFetch, GATEWAY_HTTP_URL, GATEWAY_WS_URL } from "./client";
+import { wsHub } from "./ws-hub";
+
+export { GATEWAY_HTTP_URL, GATEWAY_WS_URL };
 
 // --- HTTP 响应类型（与 backend/gateway 一致）---
 
@@ -35,7 +31,7 @@ export type GatewayAssistant = {
   id: string;
   name: string;
   provider: "openclaw" | "sdk" | "pc" | "custom";
-  status: "online" | "offline";
+  status: "online" | "offline" | "tasking" | "warning";
   /** 是否为已下架状态 */
   isDelisted?: boolean;
 };
@@ -57,7 +53,7 @@ export type RegisterAssistantSuccess = { ok: true; id: string };
 /** 登记助手失败响应（400） */
 export type RegisterAssistantError = { ok: false; error: string };
 
-/** 助手配置（与 backend-assistant-config-todo 一致，后端就绪后 GET/PATCH /api/assistants/:id/config） */
+/** 助手配置（与 backend-assistant-config-todo 一致，GET/PATCH /api/assistants/:id/config） */
 export type AssistantConfigPayload = {
   id: string;
   name?: string;
@@ -102,96 +98,84 @@ export type OverviewPayload = {
 // --- HTTP API ---
 
 export async function getHealth(): Promise<HealthPayload> {
-  const res = await fetch(`${GATEWAY_HTTP_URL}/healthz`, { cache: "no-store" });
-  if (!res.ok) throw new Error(`healthz ${res.status}`);
-  return res.json() as Promise<HealthPayload>;
+  return apiFetch<HealthPayload>("/healthz", {
+    skipAuth: true,
+    cache: "no-store",
+  });
 }
 
 export async function getOverview(): Promise<OverviewPayload> {
-  const res = await fetch(`${GATEWAY_HTTP_URL}/api/overview`, {
+  return apiFetch<OverviewPayload>("/api/overview", {
     cache: "no-store",
   });
-  if (!res.ok) throw new Error(`api/overview ${res.status}`);
-  return res.json() as Promise<OverviewPayload>;
 }
 
 export async function getOpenClawAgents(): Promise<unknown> {
-  const res = await fetch(`${GATEWAY_HTTP_URL}/api/openclaw/agents`, {
+  return apiFetch<unknown>("/api/openclaw/agents", {
     cache: "no-store",
   });
-  if (!res.ok) throw new Error(`api/openclaw/agents ${res.status}`);
-  return res.json();
 }
 
 export async function getAssistants(): Promise<AssistantsPayload> {
-  const res = await fetch(`${GATEWAY_HTTP_URL}/api/assistants`, {
+  return apiFetch<AssistantsPayload>("/api/assistants", {
     cache: "no-store",
   });
-  if (!res.ok) throw new Error(`api/assistants ${res.status}`);
-  return res.json() as Promise<AssistantsPayload>;
 }
 
 export async function registerAssistant(
-  body: RegisterAssistantBody
+  body: RegisterAssistantBody,
 ): Promise<RegisterAssistantSuccess> {
-  const res = await fetch(`${GATEWAY_HTTP_URL}/api/assistants/register`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = (await res.json()) as
-    | RegisterAssistantSuccess
-    | RegisterAssistantError;
-  if (!res.ok || !data.ok) {
-    const msg =
-      (data as RegisterAssistantError).error ?? `register ${res.status}`;
-    throw new Error(msg);
+  const data = await apiFetch<RegisterAssistantSuccess | RegisterAssistantError>(
+    "/api/assistants/register",
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+  if (!data.ok) {
+    throw new Error(data.error || "登记助手失败");
   }
-  return data as RegisterAssistantSuccess;
+  return data;
 }
 
-/** 获取助手配置（后端 GET /api/assistants/:id/config 就绪后生效） */
+/** 获取助手配置（GET /api/assistants/:id/config） */
 export async function getAssistantConfig(
-  id: string
+  id: string,
 ): Promise<AssistantConfigPayload> {
-  const res = await fetch(`${GATEWAY_HTTP_URL}/api/assistants/${encodeURIComponent(id)}/config`, {
-    cache: "no-store",
-  });
-  if (!res.ok) throw new Error(`assistants/${id}/config ${res.status}`);
-  return res.json() as Promise<AssistantConfigPayload>;
+  return apiFetch<AssistantConfigPayload>(
+    `/api/assistants/${encodeURIComponent(id)}/config`,
+    { cache: "no-store" },
+  );
 }
 
-/** 更新助手配置（后端 PATCH /api/assistants/:id/config 就绪后生效） */
+/** 更新助手配置（PATCH /api/assistants/:id/config） */
 export async function updateAssistantConfig(
   id: string,
-  body: UpdateAssistantConfigBody
+  body: UpdateAssistantConfigBody,
 ): Promise<{ ok: true; id: string }> {
-  const res = await fetch(
-    `${GATEWAY_HTTP_URL}/api/assistants/${encodeURIComponent(id)}/config`,
+  const data = await apiFetch<{ ok: boolean; id?: string; error?: string }>(
+    `/api/assistants/${encodeURIComponent(id)}/config`,
     {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }
+    },
   );
-  const data = (await res.json()) as { ok: boolean; id?: string; error?: string };
-  if (!res.ok || !data.ok) {
-    throw new Error(data.error ?? `assistants/${id}/config ${res.status}`);
+  if (!data.ok) {
+    throw new Error(data.error ?? "更新助手配置失败");
   }
   return { ok: true, id: data.id ?? id };
 }
 
 /** 删除助手（DELETE /api/assistants/:id） */
 export async function deleteAssistant(
-  id: string
+  id: string,
 ): Promise<{ ok: true; id: string }> {
-  const res = await fetch(
-    `${GATEWAY_HTTP_URL}/api/assistants/${encodeURIComponent(id)}`,
-    { method: "DELETE" }
+  const data = await apiFetch<{ ok?: boolean; id?: string; error?: string }>(
+    `/api/assistants/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
   );
-  const data = (await res.json()) as { ok?: boolean; id?: string; error?: string };
-  if (!res.ok || !data.ok) {
-    throw new Error(data.error ?? `delete assistant ${res.status}`);
+  if (!data.ok) {
+    throw new Error(data.error ?? "删除助手失败");
   }
   return { ok: true, id: data.id ?? id };
 }
@@ -199,24 +183,22 @@ export async function deleteAssistant(
 /** 更新助手元数据（下架/启用/改名，PATCH /api/assistants/:id） */
 export async function updateAssistant(
   id: string,
-  body: { name?: string; isDelisted?: boolean }
+  body: { name?: string; isDelisted?: boolean },
 ): Promise<{ ok: true; id: string }> {
-  const res = await fetch(
-    `${GATEWAY_HTTP_URL}/api/assistants/${encodeURIComponent(id)}`,
+  const data = await apiFetch<{ ok?: boolean; id?: string; error?: string }>(
+    `/api/assistants/${encodeURIComponent(id)}`,
     {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }
+    },
   );
-  const data = (await res.json()) as { ok?: boolean; id?: string; error?: string };
-  if (!res.ok || !data.ok) {
-    throw new Error(data.error ?? `update assistant ${res.status}`);
+  if (!data.ok) {
+    throw new Error(data.error ?? "更新助手状态失败");
   }
   return { ok: true, id: data.id ?? id };
 }
 
-// --- WebSocket RPC 类型 ---
+// --- WebSocket RPC 客户端适配（委托给全局单例 wsHub）---
 
 export type RpcResponse = {
   type: "res";
@@ -234,112 +216,49 @@ export type GatewayWsClientOptions = {
   onEvent?: (event: string, data: unknown) => void;
 };
 
-let requestId = 0;
-
-/**
- * 创建网关 WebSocket 客户端：连接后收到 connect.challenge 时自动发送 connect RPC
- */
 export function createGatewayWsClient(
-  options: GatewayWsClientOptions = {}
+  options: GatewayWsClientOptions = {},
 ): {
   connect: () => void;
   disconnect: () => void;
   sendRpc: (method: string, params?: unknown) => Promise<unknown>;
   isConnected: () => boolean;
 } {
-  const {
-    clientId = "aifc-web",
-    clientVersion = "0.1.0",
-    onConnect,
-    onDisconnect,
-    onEvent,
-  } = options;
-
-  let socket: WebSocket | null = null;
-  const pending = new Map<
-    string,
-    { resolve: (v: unknown) => void; reject: (e: Error) => void }
-  >();
+  const { onConnect, onDisconnect, onEvent } = options;
+  let unsubConn: (() => void) | null = null;
+  let unsubEvents: (() => void) | null = null;
 
   function connect() {
-    if (socket?.readyState === WebSocket.OPEN) return;
-    const ws = new WebSocket(GATEWAY_WS_URL);
-    socket = ws;
-
-    ws.addEventListener("open", () => {
+    wsHub.ensureConnected();
+    if (!unsubConn) {
+      unsubConn = wsHub.onConnectionChange((online) => {
+        if (online) onConnect?.();
+        else onDisconnect?.();
+      });
+    }
+    if (!unsubEvents && onEvent) {
+      unsubEvents = wsHub.subscribeAll((event, payload) => {
+        onEvent(event, payload);
+      });
+    }
+    if (wsHub.isConnected()) {
       onConnect?.();
-    });
-
-    ws.addEventListener("close", () => {
-      socket = null;
-      pending.forEach(({ reject }) =>
-        reject(new Error("WebSocket closed"))
-      );
-      pending.clear();
-      onDisconnect?.();
-    });
-
-    ws.addEventListener("message", (event) => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(event.data as string);
-      } catch {
-        return;
-      }
-
-      const frame = parsed as { type?: string; event?: string; id?: string };
-
-      if (frame.type === "event") {
-        if (frame.event === "connect.challenge") {
-          ws.send(
-            JSON.stringify({
-              type: "req",
-              id: `connect-${++requestId}`,
-              method: "connect",
-              params: { client: { id: clientId, version: clientVersion } },
-            })
-          );
-        }
-        onEvent?.(frame.event ?? "", (parsed as { data?: unknown }).data);
-        return;
-      }
-
-      if (frame.type === "res" && frame.id) {
-        const res = parsed as RpcResponse;
-        const handler = pending.get(frame.id);
-        if (handler) {
-          pending.delete(frame.id);
-          if (res.ok) handler.resolve(res.result);
-          else
-            handler.reject(
-              new Error(res.error?.message ?? "RPC error")
-            );
-        }
-      }
-    });
-  }
-
-  function disconnect() {
-    if (socket) {
-      socket.close();
-      socket = null;
     }
   }
 
+  function disconnect() {
+    unsubConn?.();
+    unsubConn = null;
+    unsubEvents?.();
+    unsubEvents = null;
+  }
+
   function sendRpc(method: string, params?: unknown): Promise<unknown> {
-    return new Promise((resolve, reject) => {
-      if (!socket || socket.readyState !== WebSocket.OPEN) {
-        reject(new Error("WebSocket not connected"));
-        return;
-      }
-      const id = `${method.replace(/\W+/g, "-")}-${++requestId}`;
-      pending.set(id, { resolve, reject });
-      socket.send(JSON.stringify({ type: "req", id, method, params }));
-    });
+    return wsHub.sendRpc(method, params);
   }
 
   function isConnected(): boolean {
-    return socket?.readyState === WebSocket.OPEN;
+    return wsHub.isConnected();
   }
 
   return { connect, disconnect, sendRpc, isConnected };

@@ -72,7 +72,7 @@ export function PaymentDialog({
   const handleMethodSelect = (method: PaymentMethod) => {
     setSelectedMethod(method);
     // 默认选择支持的货币
-    if (method.supportedCurrencies?.length > 0) {
+    if (method.supportedCurrencies && method.supportedCurrencies.length > 0) {
       setSelectedCurrency(method.supportedCurrencies[0]);
     }
 

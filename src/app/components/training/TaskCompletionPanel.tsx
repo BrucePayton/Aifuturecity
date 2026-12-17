@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Zap, GitBranch, Wrench, Send } from 'lucide-react';
+import { Zap, GitBranch, Wrench, Send, AlertTriangle, RefreshCw } from 'lucide-react';
 import { motion } from 'motion/react';
+import { toast } from 'sonner';
 import { tasks, workspaceList } from '../../data/mockData';
 import { analyzeTask, generateTaskChain, getTrainingProgress, updateTrainingProgress } from '../../api/training';
 
@@ -21,11 +22,16 @@ export function TaskCompletionPanel({ assistantId }: Props) {
     steps: { subtaskId: string; toolId: string; toolName: string; inputHint: string }[];
   } | null>(null);
   const [analyzedCount, setAnalyzedCount] = useState(0);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
+    setActionError(null);
     getTrainingProgress(assistantId)
       .then((p) => { if (p.task?.analyzedCount != null) setAnalyzedCount(p.task.analyzedCount); })
-      .catch(() => {});
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : '加载任务训练进度失败';
+        setActionError(msg);
+      });
   }, [assistantId]);
 
   const assistantTaskIds = new Set(workspaceList.map((w) => w.taskId));
@@ -37,6 +43,7 @@ export function TaskCompletionPanel({ assistantId }: Props) {
       : taskDescription;
     if (!desc.trim()) return;
     setAnalyzing(true);
+    setActionError(null);
     setAnalyzeResult(null);
     setChainResult(null);
     try {
@@ -44,7 +51,11 @@ export function TaskCompletionPanel({ assistantId }: Props) {
       setAnalyzeResult(result);
       const nextCount = (analyzedCount || 0) + 1;
       setAnalyzedCount(nextCount);
-      updateTrainingProgress(assistantId, { task: { analyzedCount: nextCount } }).catch(() => {});
+      await updateTrainingProgress(assistantId, { task: { analyzedCount: nextCount } });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '任务理解与拆解请求失败';
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setAnalyzing(false);
     }
@@ -53,6 +64,7 @@ export function TaskCompletionPanel({ assistantId }: Props) {
   const handleGenerateChain = async () => {
     if (!analyzeResult?.subtasks?.length) return;
     setChainLoading(true);
+    setActionError(null);
     setChainResult(null);
     try {
       const result = await generateTaskChain(
@@ -61,6 +73,10 @@ export function TaskCompletionPanel({ assistantId }: Props) {
         analyzeResult.subtasks
       );
       setChainResult(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '生成工具调用链失败';
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setChainLoading(false);
     }
@@ -132,6 +148,21 @@ export function TaskCompletionPanel({ assistantId }: Props) {
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {actionError && (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 flex items-center justify-between text-xs text-red-300">
+                <span className="flex items-center gap-2">
+                  <AlertTriangle size={14} className="text-red-400" />
+                  {actionError}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleAnalyze()}
+                  className="px-2.5 py-1 rounded bg-red-500/20 hover:bg-red-500/30 text-red-200 flex items-center gap-1"
+                >
+                  <RefreshCw size={11} /> 重试
+                </button>
+              </div>
+            )}
             {analyzeResult && (
               <motion.div
                 initial={{ opacity: 0, y: 8 }}

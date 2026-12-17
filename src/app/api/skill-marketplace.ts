@@ -2,7 +2,8 @@
  * Skill Marketplace API Client - 技能交易平台 API 客户端
  */
 
-import { GATEWAY_HTTP_URL } from "./gateway";
+import { apiFetch, GATEWAY_HTTP_URL } from "./client";
+import { wsHub } from "./ws-hub";
 
 // 类型定义
 export interface SkillPricing {
@@ -194,20 +195,11 @@ class SkillMarketplaceApi {
     endpoint: string,
     options: RequestInit = {}
   ): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${endpoint}`, {
-      ...options,
-      headers: {
-        "Content-Type": "application/json",
-        ...options.headers,
-      },
-    });
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: "Request failed" }));
-      throw new Error(error.error || `HTTP ${response.status}`);
-    }
-
-    return response.json();
+    const target =
+      this.baseUrl && this.baseUrl !== GATEWAY_HTTP_URL
+        ? `${this.baseUrl}${endpoint}`
+        : endpoint;
+    return apiFetch<T>(target, options);
   }
 
   // Skills API
@@ -390,7 +382,12 @@ class SkillMarketplaceApi {
   }
 
   async getOrder(id: string): Promise<Order> {
-    return this.request<Order>(`/api/orders/${id}`);
+    return this.request<Order>(`/api/orders/${encodeURIComponent(id)}`);
+  }
+
+  async listOrdersByBuyer(buyerId: string): Promise<Order[]> {
+    const result = await wsHub.sendRpc<Order[]>("orders.listByBuyer", { buyerId });
+    return Array.isArray(result) ? result : [];
   }
 
   async payOrder(id: string, txHash?: string): Promise<Order> {
@@ -697,6 +694,119 @@ class SkillMarketplaceApi {
       body: JSON.stringify({ tenantId }),
     });
   }
+
+  // ========================================
+  // Task Detail & Subtasks API (任务详情与子任务)
+  // ========================================
+
+  async getTask(taskId: string, tenantId?: string): Promise<Task> {
+    const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : "";
+    return this.request<Task>(`/api/tasks/${encodeURIComponent(taskId)}${qs}`);
+  }
+
+  async listTaskSubtasks(taskId: string): Promise<TaskSubtaskItem[]> {
+    const data = await this.request<TaskSubtaskItem[]>(
+      `/api/tasks/${encodeURIComponent(taskId)}/subtasks`,
+    );
+    return Array.isArray(data) ? data : [];
+  }
+
+  async getTaskProgress(taskId: string): Promise<TaskProgressSummary> {
+    const raw = await this.request<{
+      total?: number;
+      pending?: number;
+      doing?: number;
+      done?: number;
+      completed?: number;
+      cancelled?: number;
+      progressPercent?: number;
+      percentage?: number;
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/progress`);
+    return {
+      total: raw?.total ?? 0,
+      pending: raw?.pending ?? 0,
+      doing: raw?.doing ?? 0,
+      done: raw?.done ?? raw?.completed ?? 0,
+      cancelled: raw?.cancelled ?? 0,
+      progressPercent: raw?.progressPercent ?? raw?.percentage ?? 0,
+    };
+  }
+
+  async createSubtask(input: {
+    taskId: string;
+    title: string;
+    description?: string;
+    assigneeId?: string;
+    priority?: number;
+  }): Promise<TaskSubtaskItem> {
+    return this.request<TaskSubtaskItem>("/api/subtasks", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async batchCreateSubtasks(input: {
+    taskId: string;
+    subtasks: Array<{ title: string; description?: string; orderIndex?: number }>;
+  }): Promise<TaskSubtaskItem[]> {
+    return this.request<TaskSubtaskItem[]>("/api/subtasks/batch", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async assignSubtask(subtaskId: string, userId: string): Promise<TaskSubtaskItem> {
+    return this.request<TaskSubtaskItem>(
+      `/api/subtasks/${encodeURIComponent(subtaskId)}/assign`,
+      {
+        method: "POST",
+        body: JSON.stringify({ userId }),
+      },
+    );
+  }
+
+  async completeSubtask(
+    subtaskId: string,
+    result: Record<string, unknown> = {},
+  ): Promise<TaskSubtaskItem> {
+    return this.request<TaskSubtaskItem>(
+      `/api/subtasks/${encodeURIComponent(subtaskId)}/complete`,
+      {
+        method: "POST",
+        body: JSON.stringify({ result }),
+      },
+    );
+  }
+
+  async deleteSubtask(subtaskId: string): Promise<void> {
+    return this.request<void>(`/api/subtasks/${encodeURIComponent(subtaskId)}`, {
+      method: "DELETE",
+    });
+  }
+}
+
+export interface TaskSubtaskItem {
+  id: string;
+  taskId: string;
+  title: string;
+  description: string | null;
+  assigneeId: string | null;
+  status: "pending" | "doing" | "done" | "cancelled";
+  priority: number;
+  orderIndex: number;
+  result: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+export interface TaskProgressSummary {
+  total: number;
+  pending: number;
+  doing: number;
+  done: number;
+  cancelled: number;
+  progressPercent: number;
 }
 
 // ========================================
@@ -711,6 +821,7 @@ export interface PaymentMethod {
   fee: number;
   minAmount: number;
   maxAmount: number;
+  supportedCurrencies?: string[];
 }
 
 export interface ExchangeRate {

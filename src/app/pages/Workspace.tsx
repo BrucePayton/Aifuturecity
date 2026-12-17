@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router';
+import { toast } from 'sonner';
 import {
   Terminal,
   GitBranch,
@@ -17,10 +18,15 @@ import {
   ArrowLeft,
   RotateCcw,
   Radio,
+  Trash2,
+  Server,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
+  cleanupWorkerDispatch,
   completeWorkerDispatch,
   escalateWorkerDispatch,
+  fetchExecutionNodes,
   fetchMemoryLedger,
   fetchOrchestrationRun,
   fetchOrchestrationRuns,
@@ -28,14 +34,20 @@ import {
   retryWorkerDispatch,
   sendOrchestrationMail,
   startWorkerDispatch,
+  subscribeDispatchLogs,
+  subscribeNodeUpdates,
   subscribeOrchestrationEvents,
   type AgentDialectId,
+  type DispatchLogEventData,
   type HostPlacementTarget,
   type MemoryLedgerPayload,
+  type NodeSummary,
   type OrchestrationMailType,
   type OrchestrationRunSnapshot,
   type WorktreeIsolationMode,
 } from '../api/orchestration';
+import { wsHub } from '../api/ws-hub';
+import { useAuth } from '../context/AuthContext';
 
 const DIALECT_OPTIONS: AgentDialectId[] = [
   'claude-code',
@@ -57,77 +69,194 @@ const HOST_TARGETS: HostPlacementTarget[] = [
   'ephemeral-vm',
 ];
 
+const MAX_LOG_CHUNKS_PER_DISPATCH = 500;
+
 export function Workspace() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const navigate = useNavigate();
+  const { tenantId } = useAuth();
 
   const [snapshot, setSnapshot] = useState<OrchestrationRunSnapshot | null>(null);
+  const [nodes, setNodes] = useState<NodeSummary[]>([]);
   const [memoryLedger, setMemoryLedger] = useState<MemoryLedgerPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [wsConnected, setWsConnected] = useState<boolean>(() => wsHub.isConnected());
 
+  // Dispatch execution options
+  const [selectedNodeId, setSelectedNodeId] = useState<string>('');
   const [selectedDialect, setSelectedDialect] =
     useState<AgentDialectId>('claude-code');
   const [selectedWorktreeMode, setSelectedWorktreeMode] =
     useState<WorktreeIsolationMode>('new-child');
   const [selectedHost, setSelectedHost] =
     useState<HostPlacementTarget>('local');
+  const [showAdvancedDispatch, setShowAdvancedDispatch] = useState<boolean>(true);
+  const [dispatchCommand, setDispatchCommand] = useState<string>('');
+  const [dispatchRepoRoot, setDispatchRepoRoot] = useState<string>('');
+  const [dispatchGateCommand, setDispatchGateCommand] = useState<string>('');
+  const [cleaningDispatchId, setCleaningDispatchId] = useState<string | null>(null);
 
+  // Mailbox & active dispatch focus
   const [replyTexts, setReplyTexts] = useState<Record<string, string>>({});
   const [mailBody, setMailBody] = useState('');
   const [mailType, setMailType] = useState<OrchestrationMailType>('handoff');
   const [targetDispatchId, setTargetDispatchId] = useState<string>('');
-  const [rightTab, setRightTab] = useState<'worktrees' | 'memory'>('worktrees');
+  const [rightTab, setRightTab] = useState<'worktrees' | 'logs' | 'memory'>('worktrees');
 
-  const [receiptSha, setReceiptSha] = useState('f4a9c21');
-  const [receiptSummary, setReceiptSummary] = useState(
-    '完成隔离 Worktree 编码并通过类型与构建门禁自测',
-  );
-  const [receiptRule, setReceiptRule] = useState(
-    '跨仓写操作须绑定独立 wt/* 租约，结项自动清零分支并蒸馏 MEMORY.md',
-  );
+  // Realtime `dispatch.log` streaming state (keyed by dispatchId)
+  const [logsByDispatch, setLogsByDispatch] = useState<
+    Record<string, DispatchLogEventData[]>
+  >({});
+  const logScrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Manual receipt form (NO fake pre-filled commitSha!)
+  const [receiptSha, setReceiptSha] = useState('');
+  const [receiptSummary, setReceiptSummary] = useState('');
+  const [receiptRule, setReceiptRule] = useState('');
   const [receiptGatePass, setReceiptGatePass] = useState(true);
 
+  const loadNodes = useCallback(async () => {
+    try {
+      const list = await fetchExecutionNodes({ tenantId });
+      setNodes(list);
+    } catch {
+      // Node list errors should not block main workspace view; main error banner handles gateway failures
+    }
+  }, [tenantId]);
+
+  /**
+   * 仅依赖 `workspaceId`（严禁依赖 `targetDispatchId`），
+   * 彻底修复切换 Worker 时触发 `loadWorkspace` 重建并反复断连重连 WS 的缺陷。
+   */
   const loadWorkspace = useCallback(async () => {
     try {
       setError(null);
       let snap: OrchestrationRunSnapshot | undefined;
-      if (workspaceId && workspaceId.startsWith('run-')) {
+      if (
+        workspaceId &&
+        (workspaceId.startsWith('run-') || workspaceId.startsWith('run_'))
+      ) {
         snap = await fetchOrchestrationRun(workspaceId);
       } else {
         const list = await fetchOrchestrationRuns();
         snap = list[0];
       }
       if (snap) {
+        const latestDispatchId =
+          snap.dispatches.length > 0
+            ? snap.dispatches[snap.dispatches.length - 1].dispatchId
+            : '';
         setSnapshot(snap);
-        if (!targetDispatchId && snap.dispatches.length > 0) {
-          setTargetDispatchId(
-            snap.dispatches[snap.dispatches.length - 1].dispatchId,
-          );
+        if (latestDispatchId) {
+          setTargetDispatchId((prev) => prev || latestDispatchId);
         }
       }
       const mem = await fetchMemoryLedger('local-openclaw-001');
       setMemoryLedger(mem);
     } catch (err) {
-      setError(
+      const msg =
         err instanceof Error
           ? err.message
-          : '无法加载网关编排运行时数据 (/api/orchestration)',
-      );
+          : '无法加载网关编排运行时数据 (/api/orchestration)';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, targetDispatchId]);
+  }, [workspaceId]);
 
   useEffect(() => {
     void loadWorkspace();
-    const unsub = subscribeOrchestrationEvents((eventName) => {
-      setActionNotice(`收到网关实时事件: ${eventName}`);
-      void loadWorkspace();
+    void loadNodes();
+  }, [loadWorkspace, loadNodes]);
+
+  // 单例 WS Hub 订阅：编排状态更新、宿主机状态更新、实时流式终端日志
+  useEffect(() => {
+    const unsubConn = wsHub.onConnectionChange((online) => {
+      setWsConnected(online);
     });
-    return unsub;
+
+    const unsubOrch = subscribeOrchestrationEvents((eventName, payload) => {
+      setActionNotice(`收到网关实时事件: ${eventName}`);
+      const record =
+        payload && typeof payload === 'object'
+          ? (payload as {
+              runId?: string;
+              snapshot?: OrchestrationRunSnapshot;
+            })
+          : null;
+
+      if (record?.snapshot) {
+        setSnapshot((prev) => {
+          if (!prev || prev.run.runId === record.snapshot!.run.runId) {
+            return record.snapshot!;
+          }
+          return prev;
+        });
+        const latestId =
+          record.snapshot.dispatches[record.snapshot.dispatches.length - 1]
+            ?.dispatchId;
+        if (latestId) {
+          setTargetDispatchId((prev) => prev || latestId);
+        }
+      } else {
+        void loadWorkspace();
+      }
+    });
+
+    const unsubNode = subscribeNodeUpdates((updatedNode) => {
+      setNodes((prev) => {
+        const idx = prev.findIndex((n) => n.nodeId === updatedNode.nodeId);
+        if (idx === -1) return [updatedNode, ...prev];
+        const next = [...prev];
+        next[idx] = updatedNode;
+        return next;
+      });
+    });
+
+    const unsubLogs = subscribeDispatchLogs((logChunk) => {
+      setLogsByDispatch((prev) => {
+        const existing = prev[logChunk.dispatchId] ?? [];
+        if (existing.some((item) => item.seq === logChunk.seq && item.ts === logChunk.ts)) {
+          return prev;
+        }
+        const merged = [...existing, logChunk]
+          .sort((a, b) => a.seq - b.seq)
+          .slice(-MAX_LOG_CHUNKS_PER_DISPATCH);
+        return {
+          ...prev,
+          [logChunk.dispatchId]: merged,
+        };
+      });
+      setTargetDispatchId((prev) => prev || logChunk.dispatchId);
+    });
+
+    return () => {
+      unsubConn();
+      unsubOrch();
+      unsubNode();
+      unsubLogs();
+    };
   }, [loadWorkspace]);
+
+  const activeLogDispatchId =
+    targetDispatchId ||
+    (snapshot?.dispatches.length
+      ? snapshot.dispatches[snapshot.dispatches.length - 1].dispatchId
+      : '');
+  const activeLogs = activeLogDispatchId
+    ? logsByDispatch[activeLogDispatchId] ?? []
+    : [];
+
+  useEffect(() => {
+    if (logScrollRef.current) {
+      logScrollRef.current.scrollTop = logScrollRef.current.scrollHeight;
+    }
+  }, [activeLogs.length, activeLogDispatchId]);
+
+  const selectedNode = nodes.find((n) => n.nodeId === selectedNodeId) ?? null;
 
   const handleStartTask = async (taskId: string) => {
     if (!snapshot) return;
@@ -135,17 +264,49 @@ export function Workspace() {
       setError(null);
       const res = await startWorkerDispatch(snapshot.run.runId, {
         taskId,
+        nodeId: selectedNodeId || undefined,
+        command: dispatchCommand.trim() || undefined,
+        repoRoot:
+          dispatchRepoRoot.trim() ||
+          selectedNode?.repoRoots?.[0] ||
+          undefined,
+        gateCommand: dispatchGateCommand.trim() || undefined,
         agentDialect: selectedDialect,
         worktreeMode: selectedWorktreeMode,
         hostPlacement: selectedHost,
       });
       setSnapshot(res.snapshot);
       setTargetDispatchId(res.dispatch.dispatchId);
-      setActionNotice(
-        `已分配 ${res.dispatch.worktreeLease.mode} 沙箱 (${res.dispatch.worktreeLease.branchName}) 并拉起 ${res.dispatch.agentDialect}`,
-      );
+      const nodeDesc = res.dispatch.nodeId
+        ? `宿主机 ${res.dispatch.nodeId}`
+        : res.dispatch.worktreeLease.hostLabel;
+      const msg = `已分配 ${res.dispatch.worktreeLease.mode} 沙箱 (${res.dispatch.worktreeLease.branchName}) → ${nodeDesc} 并拉起 ${res.dispatch.agentDialect}`;
+      setActionNotice(msg);
+      toast.success(msg);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '启动 Worker 失败');
+      const msg = err instanceof Error ? err.message : '启动 Worker 失败';
+      setError(msg);
+      toast.error(msg);
+    }
+  };
+
+  const handleCleanupWorktree = async (dispatchId: string) => {
+    try {
+      setError(null);
+      setCleaningDispatchId(dispatchId);
+      const res = await cleanupWorkerDispatch(dispatchId, true);
+      setSnapshot(res.snapshot);
+      const msg = res.cleaned
+        ? `已物理清理 Dispatch ${dispatchId} 的 Worktree 租约`
+        : `Dispatch ${dispatchId} 租约已标记回收（宿主机离线或无需清理）`;
+      setActionNotice(msg);
+      toast.success(msg);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '清理 Worktree 失败';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setCleaningDispatchId(null);
     }
   };
 
@@ -159,7 +320,9 @@ export function Workspace() {
       setReplyTexts((prev) => ({ ...prev, [mailId]: '' }));
       setActionNotice('已释放 24h Mail Hold 锁并原址唤醒挂起的 Worker');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '回复决策门禁失败');
+      const msg = err instanceof Error ? err.message : '回复决策门禁失败';
+      setError(msg);
+      toast.error(msg);
     }
   };
 
@@ -186,25 +349,35 @@ export function Workspace() {
           : '已写入静默 status 轨迹帧（不打断接收方）',
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : '发送信箱消息被拦截');
+      const msg = err instanceof Error ? err.message : '发送信箱消息被拦截';
+      setError(msg);
+      toast.error(msg);
     }
   };
 
   const handleCompleteDispatch = async (dispatchId: string) => {
+    const trimmedSha = receiptSha.trim();
+    if (!trimmedSha) {
+      const msg = '请填写实际生成的 Git Commit SHA（严禁提交伪造占位符）';
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
     try {
       setError(null);
       const next = await completeWorkerDispatch(dispatchId, {
-        commitSha: receiptSha.trim() || 'HEAD',
-        gateCommand: 'pnpm typecheck && pnpm build',
+        commitSha: trimmedSha,
+        gateCommand:
+          dispatchGateCommand.trim() || 'pnpm typecheck && pnpm build',
         gatePassed: receiptGatePass,
-        summary: receiptSummary.trim(),
+        summary:
+          receiptSummary.trim() || '完成隔离 Worktree 执行并通过工程门禁校验',
         memoryRuleExtracted: receiptRule.trim() || undefined,
-        changedFiles: [
-          'packages/protocol/src/orchestration.ts',
-          'backend/gateway/src/collaboration/orchestrator.ts',
-        ],
       });
       setSnapshot(next);
+      setReceiptSha('');
+      setReceiptSummary('');
+      setReceiptRule('');
       const mem = await fetchMemoryLedger('local-openclaw-001');
       setMemoryLedger(mem);
       setActionNotice(
@@ -213,7 +386,9 @@ export function Workspace() {
           : '门禁未通过：已严禁标记 settled 并自动升级至 Needs You 阻塞队列',
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : '提交结项回执失败');
+      const msg = err instanceof Error ? err.message : '提交结项回执失败';
+      setError(msg);
+      toast.error(msg);
     }
   };
 
@@ -227,7 +402,7 @@ export function Workspace() {
         stopReason,
         detail:
           stopReason === 'lost'
-            ? '远程宿主 SSH 心跳超时 60s，进程存活态未知 (liveness=unverifiable)'
+            ? '远程宿主心跳超时 60s，进程存活态未知 (liveness=unverifiable)'
             : 'CLI 子进程返回非零退出码 1 (confirmed_exited)',
       });
       setSnapshot(next);
@@ -237,7 +412,9 @@ export function Workspace() {
           : '已捕获进程退出 (confirmed_exited)：允许安全清理租约并重派 Worker',
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : '触发异常升级失败');
+      const msg = err instanceof Error ? err.message : '触发异常升级失败';
+      setError(msg);
+      toast.error(msg);
     }
   };
 
@@ -247,12 +424,22 @@ export function Workspace() {
   ) => {
     try {
       setError(null);
-      const res = await retryWorkerDispatch(dispatchId, forceAfterHumanConfirm);
+      const res = await retryWorkerDispatch(
+        dispatchId,
+        forceAfterHumanConfirm,
+        {
+          nodeId: selectedNodeId || undefined,
+          command: dispatchCommand.trim() || undefined,
+          repoRoot: dispatchRepoRoot.trim() || undefined,
+        },
+      );
       setSnapshot(res.snapshot);
       setTargetDispatchId(res.dispatch.dispatchId);
       setActionNotice(`已清理旧租约并重派新实例 ${res.dispatch.dispatchId}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '自动重试被安全策略拒绝');
+      const msg = err instanceof Error ? err.message : '自动重试被安全策略拒绝';
+      setError(msg);
+      toast.error(msg);
     }
   };
 
@@ -284,12 +471,14 @@ export function Workspace() {
   const settledTasks = snapshot.tasks.filter(
     (t) => t.status === 'settled',
   ).length;
+  const onlineNodes = nodes.filter((n) => n.status !== 'offline');
+  const taskById = new Map(snapshot.tasks.map((t) => [t.taskId, t]));
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
       {/* Top Runtime Control Header */}
       <div className="px-6 py-4 border-b border-slate-800/60 bg-[#060b18]/90 backdrop-blur-md flex-shrink-0 space-y-3">
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => navigate('/workspace')}
@@ -307,6 +496,11 @@ export function Workspace() {
                 <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/25 font-mono">
                   {snapshot.run.runId}
                 </span>
+                {snapshot.run.runtimeMode && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/30 font-mono">
+                    mode: {snapshot.run.runtimeMode}
+                  </span>
+                )}
                 {openNeedsYou.length > 0 && (
                   <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 flex items-center gap-1">
                     <AlertTriangle size={11} /> {openNeedsYou.length} Needs You
@@ -320,14 +514,47 @@ export function Workspace() {
                   基线: {snapshot.run.baseBranch}
                 </span>
                 <span>·</span>
-                <span className="text-emerald-400 flex items-center gap-1">
-                  <Radio size={11} /> Reactive Wakeup 已启用（零轮询）
+                <span
+                  className={`flex items-center gap-1 ${
+                    wsConnected ? 'text-emerald-400' : 'text-amber-400'
+                  }`}
+                >
+                  <Radio size={11} />
+                  {wsConnected
+                    ? 'WS Hub 单连接已就绪（实时流式日志 + 零轮询唤醒）'
+                    : 'WS Hub 自动重连中...'}
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
+            {/* Online Host Node Selector (`GET /api/nodes`) */}
+            <div className="flex items-center gap-1.5 bg-slate-900 border border-cyan-500/30 rounded-xl px-2.5 py-1.5">
+              <Server size={13} className="text-cyan-400 flex-shrink-0" />
+              <select
+                value={selectedNodeId}
+                onChange={(e) => setSelectedNodeId(e.target.value)}
+                className="bg-transparent text-xs text-slate-100 outline-none max-w-[230px]"
+                title="选择在线宿主机节点 (/api/nodes)"
+              >
+                <option value="" className="bg-slate-900">
+                  执行节点: 自动路由 ({onlineNodes.length} 在线)
+                </option>
+                {nodes.map((node) => (
+                  <option
+                    key={node.nodeId}
+                    value={node.nodeId}
+                    disabled={node.status === 'offline'}
+                    className="bg-slate-900"
+                  >
+                    {node.nodeId} ({node.hostType} · {node.status} ·{' '}
+                    {node.activeSlots}/{node.maxSlots})
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <select
               value={selectedDialect}
               onChange={(e) =>
@@ -371,7 +598,23 @@ export function Workspace() {
               ))}
             </select>
             <button
-              onClick={() => void loadWorkspace()}
+              type="button"
+              onClick={() => setShowAdvancedDispatch((v) => !v)}
+              className={`p-2 rounded-xl border text-xs flex items-center gap-1 ${
+                showAdvancedDispatch
+                  ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                  : 'bg-slate-800/60 text-slate-300 border-slate-700/40'
+              }`}
+              title="配置派单参数 (repoRoot / command / gateCommand)"
+            >
+              <SlidersHorizontal size={14} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void loadWorkspace();
+                void loadNodes();
+              }}
               className="p-2 rounded-xl bg-slate-800/60 text-slate-300 hover:text-white border border-slate-700/40"
               title="同步最新状态"
             >
@@ -379,6 +622,32 @@ export function Workspace() {
             </button>
           </div>
         </div>
+
+        {/* Optional Dispatch Execution Parameters (`repoRoot`, `command`, `gateCommand`) */}
+        {showAdvancedDispatch && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-0.5">
+            <input
+              value={dispatchRepoRoot}
+              onChange={(e) => setDispatchRepoRoot(e.target.value)}
+              placeholder={`可选 repoRoot (默认: ${
+                selectedNode?.repoRoots?.[0] || snapshot.run.repository
+              })`}
+              className="bg-slate-900/80 border border-slate-700/50 rounded-xl px-3 py-1.5 text-xs text-slate-200 font-mono outline-none focus:border-cyan-500/40"
+            />
+            <input
+              value={dispatchCommand}
+              onChange={(e) => setDispatchCommand(e.target.value)}
+              placeholder="可选执行 command (如: echo 'run task' && git status)"
+              className="bg-slate-900/80 border border-slate-700/50 rounded-xl px-3 py-1.5 text-xs text-slate-200 font-mono outline-none focus:border-cyan-500/40"
+            />
+            <input
+              value={dispatchGateCommand}
+              onChange={(e) => setDispatchGateCommand(e.target.value)}
+              placeholder="可选 gateCommand (默认: pnpm typecheck && pnpm build)"
+              className="bg-slate-900/80 border border-slate-700/50 rounded-xl px-3 py-1.5 text-xs text-slate-200 font-mono outline-none focus:border-cyan-500/40"
+            />
+          </div>
+        )}
 
         {error && (
           <div className="bg-red-500/15 border border-red-500/35 rounded-xl px-3.5 py-2 text-xs text-red-200 flex items-center justify-between">
@@ -408,9 +677,10 @@ export function Workspace() {
         )}
 
         {/* Task DAG Chain */}
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
           {snapshot.tasks.map((task, idx) => {
-            const canSpawn = task.status === 'ready' || task.status === 'failed';
+            const canSpawn =
+              task.status === 'ready' || task.status === 'failed';
             return (
               <div
                 key={task.taskId}
@@ -434,27 +704,37 @@ export function Workspace() {
                     {task.status.toUpperCase()}
                   </span>
                 </div>
-                <div className="text-white font-medium truncate" title={task.title}>
+                <div
+                  className="text-white font-medium truncate"
+                  title={task.title}
+                >
                   {task.title}
                 </div>
                 <div className="text-[11px] text-slate-400 truncate">
                   门禁: {task.spec.requiredEvidence.join(' · ')}
                 </div>
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-[10px] text-slate-500">
-                    依赖: {task.dependsOn.length ? task.dependsOn.join(', ') : '无 (入口)'}
+                <div className="flex items-center justify-between pt-1 gap-2">
+                  <span className="text-[10px] text-slate-500 truncate">
+                    依赖:{' '}
+                    {task.dependsOn.length
+                      ? task.dependsOn.join(', ')
+                      : '无 (入口)'}
                   </span>
                   {canSpawn && (
                     <button
                       onClick={() => void handleStartTask(task.taskId)}
-                      className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 flex items-center gap-1 text-[11px]"
+                      className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 flex items-center gap-1 text-[11px] flex-shrink-0"
                     >
                       <Play size={10} /> 派发沙箱 Worker
                     </button>
                   )}
                   {task.receipt?.commitSha && (
-                    <span className="font-mono text-[10px] text-emerald-400 flex items-center gap-1">
-                      <CheckCircle2 size={11} /> SHA {task.receipt.commitSha}
+                    <span
+                      className="font-mono text-[10px] text-emerald-400 flex items-center gap-1 flex-shrink-0"
+                      title={`真实回执 Commit SHA: ${task.receipt.commitSha}`}
+                    >
+                      <CheckCircle2 size={11} /> SHA{' '}
+                      {task.receipt.commitSha.slice(0, 12)}
                     </span>
                   )}
                 </div>
@@ -462,20 +742,22 @@ export function Workspace() {
             );
           })}
         </div>
-        <div className="text-[11px] text-slate-500 flex items-center justify-between">
+        <div className="text-[11px] text-slate-500 flex items-center justify-between flex-wrap gap-2">
           <span>
-            DAG 结算进度：{settledTasks}/{snapshot.tasks.length} 个契约节点已通过门禁自证
+            DAG 结算进度：{settledTasks}/{snapshot.tasks.length}{' '}
+            个契约节点已通过门禁自证
           </span>
           <span>
-            不变量保护：门禁失败禁止标记 settled · 24h Mail Hold 拒绝 status 噪音 · 失联 lost 禁止盲目重放
+            不变量保护：门禁失败禁止标记 settled · 24h Mail Hold 拒绝 status
+            噪音 · 失联 lost 禁止盲目重放
           </span>
         </div>
       </div>
 
-      {/* Main Two-Column Body: Left Needs-You + Reactive Mailbox | Right Worktree Leases + MEMORY.md */}
+      {/* Main Two-Column Body: Left Needs-You + Reactive Mailbox | Right Worktree Leases + Realtime Dispatch Logs + MEMORY.md */}
       <div className="flex-1 grid grid-cols-12 overflow-hidden">
-        {/* Left 7 cols: Needs You Gate + Reactive Wakeup Mailbox */}
-        <div className="col-span-7 flex flex-col border-r border-slate-800/50 overflow-hidden">
+        {/* Left 6 cols: Needs You Gate + Reactive Wakeup Mailbox */}
+        <div className="col-span-6 flex flex-col border-r border-slate-800/50 overflow-hidden">
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
             {/* Needs You Queue */}
             {openNeedsYou.length > 0 && (
@@ -487,13 +769,16 @@ export function Workspace() {
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-medium text-amber-300 flex items-center gap-1.5">
-                        <Lock size={13} /> Needs You 决策门禁 ({ny.reason}) · 24h Mail Hold 锁定中
+                        <Lock size={13} /> Needs You 决策门禁 ({ny.reason}) ·
+                        24h Mail Hold 锁定中
                       </span>
                       <span className="text-[11px] font-mono text-amber-400/80">
                         {ny.dispatchId}
                       </span>
                     </div>
-                    <div className="text-sm text-white font-medium">{ny.title}</div>
+                    <div className="text-sm text-white font-medium">
+                      {ny.title}
+                    </div>
                     <p className="text-xs text-slate-200 leading-relaxed">
                       {ny.question}
                     </p>
@@ -503,7 +788,9 @@ export function Workspace() {
                         {ny.options.map((opt) => (
                           <button
                             key={opt}
-                            onClick={() => void handleReplyDecision(ny.mailId, opt)}
+                            onClick={() =>
+                              void handleReplyDecision(ny.mailId, opt)
+                            }
                             className="text-left text-xs px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 border border-amber-500/35 transition-colors"
                           >
                             一键批复：{opt}
@@ -585,7 +872,9 @@ export function Workspace() {
                             : 'bg-slate-800 text-slate-500'
                         }`}
                       >
-                        {m.wakesRecipient ? '⚡ Reactive Wakeup' : '静默落账 (不唤醒)'}
+                        {m.wakesRecipient
+                          ? '⚡ Reactive Wakeup'
+                          : '静默落账 (不唤醒)'}
                       </span>
                       <span className="text-[10px] text-slate-600 flex items-center gap-1">
                         <Clock size={10} />
@@ -602,7 +891,7 @@ export function Workspace() {
             </div>
           </div>
 
-          {/* Mailbox Composer (supports Follow-up Reopen & Mail-Hold status test) */}
+          {/* Mailbox Composer */}
           <div className="p-4 border-t border-slate-800/60 bg-slate-950/60 space-y-2">
             <div className="flex items-center gap-2 text-xs">
               <select
@@ -624,8 +913,12 @@ export function Workspace() {
                 }
                 className="bg-slate-900 border border-slate-700/50 rounded-lg px-2.5 py-1 text-xs text-slate-200"
               >
-                <option value="handoff">handoff (唤醒 / 原址复活已关闭 Worker)</option>
-                <option value="status">status (静默轨迹 / 测试 Mail Hold 锁拦截)</option>
+                <option value="handoff">
+                  handoff (唤醒 / 原址复活已关闭 Worker)
+                </option>
+                <option value="status">
+                  status (静默轨迹 / 测试 Mail Hold 锁拦截)
+                </option>
                 <option value="question">question (发起提问锁)</option>
               </select>
             </div>
@@ -636,7 +929,7 @@ export function Workspace() {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void handleSendMail();
                 }}
-                placeholder="发送信箱指令（向 closed 状态的 Worker 发送 handoff 将原址复活其上下文执行 Follow-up 任务）..."
+                placeholder="发送信箱指令（向 closed 状态的 Worker 发送 handoff 将原址复活其上下文）..."
                 className="flex-1 bg-slate-900/90 border border-slate-700/50 rounded-xl px-3.5 py-2 text-xs text-white outline-none focus:border-cyan-500/40"
               />
               <button
@@ -649,9 +942,9 @@ export function Workspace() {
           </div>
         </div>
 
-        {/* Right 5 cols: Worktree Sandbox Leases + Verification Receipt + MEMORY.md Ledger */}
-        <div className="col-span-5 flex flex-col overflow-hidden bg-slate-950/30">
-          <div className="flex border-b border-slate-800/60 px-4 pt-3 gap-2">
+        {/* Right 6 cols: Worktree Leases + Realtime Streaming Terminal (`dispatch.log`) + MEMORY.md */}
+        <div className="col-span-6 flex flex-col overflow-hidden bg-slate-950/30">
+          <div className="flex border-b border-slate-800/60 px-4 pt-3 gap-2 flex-shrink-0">
             <button
               onClick={() => setRightTab('worktrees')}
               className={`px-3 py-2 text-xs rounded-t-xl border-b-2 transition-colors flex items-center gap-1.5 ${
@@ -660,8 +953,18 @@ export function Workspace() {
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
-              <GitBranch size={13} /> Worktree 沙箱租约与门禁回执 (
+              <GitBranch size={13} /> Worktree 租约与回执 (
               {snapshot.dispatches.length})
+            </button>
+            <button
+              onClick={() => setRightTab('logs')}
+              className={`px-3 py-2 text-xs rounded-t-xl border-b-2 transition-colors flex items-center gap-1.5 ${
+                rightTab === 'logs'
+                  ? 'border-emerald-400 text-emerald-300 bg-emerald-500/10'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Terminal size={13} /> 实时流式日志 ({activeLogs.length})
             </button>
             <button
               onClick={() => setRightTab('memory')}
@@ -671,174 +974,331 @@ export function Workspace() {
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
-              <BookOpen size={13} /> MEMORY.md 蒸馏账本 (
+              <BookOpen size={13} /> MEMORY.md 账本 (
               {memoryLedger?.entries.length ?? 0})
             </button>
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {rightTab === 'worktrees' ? (
+            {rightTab === 'worktrees' && (
               <>
-                {snapshot.dispatches.map((d) => (
-                  <div
-                    key={d.dispatchId}
-                    className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-2.5 text-xs"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-white font-medium flex items-center gap-1.5">
-                        <Cpu size={13} className="text-cyan-400" />
-                        {d.dispatchId} · {d.agentDialect}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] ${
-                          d.status === 'working'
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : d.status === 'waiting_reply'
-                              ? 'bg-amber-500/15 text-amber-300'
-                              : d.status === 'lost'
-                                ? 'bg-red-500/20 text-red-300'
-                                : 'bg-slate-800 text-slate-400'
-                        }`}
-                      >
-                        {d.status} · {d.liveness}
-                      </span>
-                    </div>
+                {snapshot.dispatches.map((d) => {
+                  const relatedTask = taskById.get(d.taskId);
+                  const realReceipt = relatedTask?.receipt;
+                  const dispatchChunkCount =
+                    logsByDispatch[d.dispatchId]?.length ?? 0;
 
-                    <div className="bg-slate-950/70 rounded-xl p-2.5 space-y-1 font-mono text-[11px] text-slate-300 border border-slate-800/80">
-                      <div>
-                        分支: <span className="text-cyan-300">{d.worktreeLease.branchName}</span>
-                      </div>
-                      <div>路径: {d.worktreeLease.worktreePath}</div>
-                      <div>
-                        宿主: {d.worktreeLease.hostLabel} ({d.worktreeLease.mode})
-                      </div>
-                      <div>
-                        租约状态:{' '}
-                        <span
-                          className={
-                            d.worktreeLease.status === 'merged_cleaned'
-                              ? 'text-emerald-400'
-                              : 'text-amber-300'
-                          }
-                        >
-                          {d.worktreeLease.status}
+                  return (
+                    <div
+                      key={d.dispatchId}
+                      className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-2.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-white font-medium flex items-center gap-1.5">
+                          <Cpu size={13} className="text-cyan-400" />
+                          {d.dispatchId} · {d.agentDialect}
+                          {d.nodeId && (
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 font-mono">
+                              @{d.nodeId}
+                            </span>
+                          )}
                         </span>
-                        {d.followUpCount > 0 &&
-                          ` · 原址复活 #${d.followUpCount}`}
-                      </div>
-                    </div>
-
-                    {d.lastOutputSnippet && (
-                      <div className="text-slate-400 text-[11px]">
-                        最新轨迹: {d.lastOutputSnippet}
-                      </div>
-                    )}
-
-                    {/* Operator Simulation & Settlement Controls */}
-                    {d.status === 'working' && (
-                      <div className="pt-2 border-t border-slate-800/80 space-y-2">
-                        <div className="text-[11px] text-slate-300 font-medium">
-                          提交 VerificationReceipt 自证回执 (worker_done)
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTargetDispatchId(d.dispatchId);
+                              setRightTab('logs');
+                            }}
+                            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 font-mono text-[10px]"
+                          >
+                            日志 ({dispatchChunkCount})
+                          </button>
+                          <button
+                            type="button"
+                            disabled={cleaningDispatchId === d.dispatchId}
+                            onClick={() =>
+                              void handleCleanupWorktree(d.dispatchId)
+                            }
+                            className="px-2 py-0.5 rounded bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 text-[10px] flex items-center gap-1 disabled:opacity-50"
+                            title="触发宿主机物理清理 Worktree (POST /api/orchestration/dispatches/:id/cleanup)"
+                          >
+                            <Trash2 size={10} />
+                            {cleaningDispatchId === d.dispatchId
+                              ? '清理中...'
+                              : 'Cleanup Worktree'}
+                          </button>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] ${
+                              d.status === 'working'
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : d.status === 'waiting_reply'
+                                  ? 'bg-amber-500/15 text-amber-300'
+                                  : d.status === 'lost'
+                                    ? 'bg-red-500/20 text-red-300'
+                                    : 'bg-slate-800 text-slate-400'
+                            }`}
+                          >
+                            {d.status} · {d.liveness}
+                          </span>
                         </div>
-                        <div className="flex gap-2">
-                          <input
-                            value={receiptSha}
-                            onChange={(e) => setReceiptSha(e.target.value)}
-                            placeholder="Commit SHA"
-                            className="w-24 bg-slate-950 border border-slate-700/60 rounded-lg px-2 py-1 text-xs text-white font-mono"
-                          />
-                          <input
-                            value={receiptSummary}
-                            onChange={(e) => setReceiptSummary(e.target.value)}
-                            placeholder="结项摘要"
-                            className="flex-1 bg-slate-950 border border-slate-700/60 rounded-lg px-2 py-1 text-xs text-white"
-                          />
+                      </div>
+
+                      <div className="bg-slate-950/70 rounded-xl p-2.5 space-y-1 font-mono text-[11px] text-slate-300 border border-slate-800/80">
+                        <div>
+                          分支:{' '}
+                          <span className="text-cyan-300">
+                            {d.worktreeLease.branchName}
+                          </span>
                         </div>
-                        <input
-                          value={receiptRule}
-                          onChange={(e) => setReceiptRule(e.target.value)}
-                          placeholder="蒸馏写入 ~/.aifuturecity/MEMORY.md 的工程防呆规则"
-                          className="w-full bg-slate-950 border border-slate-700/60 rounded-lg px-2 py-1 text-xs text-violet-200"
-                        />
-                        <div className="flex items-center justify-between gap-2">
-                          <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                        <div>路径: {d.worktreeLease.worktreePath}</div>
+                        <div>
+                          宿主: {d.nodeId || d.worktreeLease.hostLabel} (
+                          {d.worktreeLease.mode})
+                        </div>
+                        <div>
+                          租约状态:{' '}
+                          <span
+                            className={
+                              d.worktreeLease.status === 'merged_cleaned' ||
+                              d.worktreeLease.status === 'abandoned_cleaned'
+                                ? 'text-emerald-400'
+                                : 'text-amber-300'
+                            }
+                          >
+                            {d.worktreeLease.status}
+                          </span>
+                          {d.followUpCount > 0 &&
+                            ` · 原址复活 #${d.followUpCount}`}
+                        </div>
+                      </div>
+
+                      {/* Real VerificationReceipt from Gateway / Host Node */}
+                      {realReceipt && (
+                        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5 space-y-1 text-[11px]">
+                          <div className="flex items-center justify-between text-emerald-300 font-medium">
+                            <span className="flex items-center gap-1">
+                              <CheckCircle2 size={12} />
+                              真实门禁回执 (VerificationReceipt)
+                            </span>
+                            <span className="font-mono">
+                              SHA: {realReceipt.commitSha}
+                            </span>
+                          </div>
+                          <div className="text-slate-200">
+                            {realReceipt.summary}
+                          </div>
+                          {realReceipt.changedFiles?.length > 0 && (
+                            <div className="font-mono text-[10px] text-slate-400">
+                              变更文件: {realReceipt.changedFiles.join(', ')}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {d.lastOutputSnippet && (
+                        <div className="text-slate-400 text-[11px] font-mono bg-slate-950/50 rounded-lg px-2.5 py-1.5 border border-slate-800/60 break-all">
+                          最新输出: {d.lastOutputSnippet}
+                        </div>
+                      )}
+
+                      {/* Manual Settlement Controls (Empty SHA input placeholder, no fake SHA) */}
+                      {d.status === 'working' && (
+                        <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                          <div className="text-[11px] text-slate-300 font-medium">
+                            人工提交 VerificationReceipt 自证回执 (或等待宿主机自动回传)
+                          </div>
+                          <div className="flex gap-2">
                             <input
-                              type="checkbox"
-                              checked={receiptGatePass}
-                              onChange={(e) =>
-                                setReceiptGatePass(e.target.checked)
-                              }
+                              value={receiptSha}
+                              onChange={(e) => setReceiptSha(e.target.value)}
+                              placeholder="真实 Commit SHA"
+                              className="w-36 bg-slate-950 border border-slate-700/60 rounded-lg px-2 py-1 text-xs text-white font-mono"
                             />
-                            门禁通过 (取消勾选可测试“门禁失败严禁结项”)
-                          </label>
-                          <button
-                            onClick={() =>
-                              void handleCompleteDispatch(d.dispatchId)
-                            }
-                            className="px-3 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 text-xs"
-                          >
-                            提交回执结项
-                          </button>
+                            <input
+                              value={receiptSummary}
+                              onChange={(e) =>
+                                setReceiptSummary(e.target.value)
+                              }
+                              placeholder="输入本次变更与门禁实测摘要"
+                              className="flex-1 bg-slate-950 border border-slate-700/60 rounded-lg px-2 py-1 text-xs text-white"
+                            />
+                          </div>
+                          <input
+                            value={receiptRule}
+                            onChange={(e) => setReceiptRule(e.target.value)}
+                            placeholder="可选：蒸馏写入 ~/.aifuturecity/MEMORY.md 的工程防呆规则"
+                            className="w-full bg-slate-950 border border-slate-700/60 rounded-lg px-2 py-1 text-xs text-violet-200"
+                          />
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={receiptGatePass}
+                                onChange={(e) =>
+                                  setReceiptGatePass(e.target.checked)
+                                }
+                              />
+                              门禁通过 (取消勾选可验证门禁失败拦截)
+                            </label>
+                            <button
+                              onClick={() =>
+                                void handleCompleteDispatch(d.dispatchId)
+                              }
+                              className="px-3 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 text-xs"
+                            >
+                              提交回执结项
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              onClick={() =>
+                                void handleSimulateLostOrExited(
+                                  d.dispatchId,
+                                  'lost',
+                                )
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/25 text-[11px]"
+                            >
+                              标记心跳失联 (lost)
+                            </button>
+                            <button
+                              onClick={() =>
+                                void handleSimulateLostOrExited(
+                                  d.dispatchId,
+                                  'exited',
+                                )
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/25 text-[11px]"
+                            >
+                              标记进程退出 (exited)
+                            </button>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2 pt-1">
-                          <button
-                            onClick={() =>
-                              void handleSimulateLostOrExited(
-                                d.dispatchId,
-                                'lost',
-                              )
-                            }
-                            className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/25 text-[11px]"
-                          >
-                            模拟心跳失联 (lost)
-                          </button>
-                          <button
-                            onClick={() =>
-                              void handleSimulateLostOrExited(
-                                d.dispatchId,
-                                'exited',
-                              )
-                            }
-                            className="px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/25 text-[11px]"
-                          >
-                            模拟进程异常退出 (exited)
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                      )}
 
-                    {(d.status === 'exited' || d.status === 'lost') && (
-                      <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
-                        <span className="text-[11px] text-slate-400">
-                          {d.liveness === 'unverifiable'
-                            ? '存活态未知：点击普通重派将被网关拒绝以防双写'
-                            : '进程已确认退出：可安全回收旧沙箱并重派'}
-                        </span>
-                        <button
-                          onClick={() =>
-                            void handleRetryDispatch(d.dispatchId, false)
-                          }
-                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] flex items-center gap-1"
-                        >
-                          <RotateCcw size={11} /> 尝试重派 Worker
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                      {(d.status === 'exited' || d.status === 'lost') && (
+                        <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
+                          <span className="text-[11px] text-slate-400">
+                            {d.liveness === 'unverifiable'
+                              ? '存活态未知：点击普通重派将被网关拒绝以防双写'
+                              : '进程已确认退出：可安全回收旧沙箱并重派'}
+                          </span>
+                          <button
+                            onClick={() =>
+                              void handleRetryDispatch(d.dispatchId, false)
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] flex items-center gap-1"
+                          >
+                            <RotateCcw size={11} /> 尝试重派 Worker
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </>
-            ) : (
+            )}
+
+            {rightTab === 'memory' && (
               <div className="space-y-3">
                 <div className="text-xs text-slate-400">
-                  由网关实时蒸馏并通过 <code className="text-violet-300">aifc-sync</code>{' '}
-                  原子同步至平行目录 <code className="text-violet-300">~/.aifuturecity/MEMORY.md</code>
-                  （零侵入 <code className="text-slate-300">~/.openclaw</code>）：
+                  由网关实时蒸馏并同步至平行目录{' '}
+                  <code className="text-violet-300">
+                    ~/.aifuturecity/MEMORY.md
+                  </code>
+                  ：
                 </div>
                 <pre className="bg-slate-950/90 border border-violet-500/25 rounded-2xl p-4 text-xs text-slate-200 font-mono whitespace-pre-wrap leading-relaxed">
                   {memoryLedger?.markdown || '(暂无 MEMORY.md 账本记录)'}
                 </pre>
               </div>
             )}
+
+            {rightTab === 'logs' && (
+              <div className="text-xs text-slate-400">
+                全屏查看下方实时流式日志终端输出（按 <code className="font-mono">seq</code>{' '}
+                保序聚合 stdout / stderr）：
+              </div>
+            )}
+          </div>
+
+          {/* Always-Visible Docked Realtime Streaming Log Panel (`dispatch.log`) */}
+          <div
+            className={`border-t border-slate-800/80 bg-[#040812] flex flex-col ${
+              rightTab === 'logs' ? 'h-3/4' : 'h-56'
+            } flex-shrink-0`}
+          >
+            <div className="px-3.5 py-2 border-b border-slate-800/70 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs">
+                <Terminal size={13} className="text-emerald-400" />
+                <span className="text-slate-200 font-medium">
+                  实时流式输出 (`dispatch.log`)
+                </span>
+                <select
+                  value={activeLogDispatchId}
+                  onChange={(e) => setTargetDispatchId(e.target.value)}
+                  className="bg-slate-900 border border-slate-700/60 rounded-lg px-2 py-0.5 text-[11px] text-cyan-300 font-mono"
+                >
+                  {snapshot.dispatches.length === 0 && (
+                    <option value="">暂无 Dispatch</option>
+                  )}
+                  {snapshot.dispatches.map((d) => (
+                    <option key={d.dispatchId} value={d.dispatchId}>
+                      {d.dispatchId} ({d.nodeId || d.agentDialect})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-mono text-slate-500">
+                  {activeLogs.length} chunks
+                </span>
+                {activeLogDispatchId && activeLogs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLogsByDispatch((prev) => ({
+                        ...prev,
+                        [activeLogDispatchId]: [],
+                      }))
+                    }
+                    className="text-[10px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div
+              ref={logScrollRef}
+              className="flex-1 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed space-y-0.5"
+            >
+              {activeLogs.length === 0 ? (
+                <div className="text-slate-500">
+                  {activeLogDispatchId
+                    ? `等待 ${activeLogDispatchId} 的实时 stdout/stderr 流式事件...`
+                    : '派发任务至在线宿主机节点后，此处将实时流式输出终端日志。'}
+                </div>
+              ) : (
+                activeLogs.map((entry) => (
+                  <div
+                    key={`${entry.dispatchId}-${entry.seq}-${entry.ts}`}
+                    className={`whitespace-pre-wrap break-all ${
+                      entry.stream === 'stderr'
+                        ? 'text-amber-300'
+                        : 'text-slate-200'
+                    }`}
+                  >
+                    <span className="text-slate-600 select-none mr-2">
+                      [{entry.stream}#{entry.seq}]
+                    </span>
+                    {entry.chunk}
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       </div>

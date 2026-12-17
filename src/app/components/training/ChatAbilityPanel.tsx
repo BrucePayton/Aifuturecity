@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router';
-import { MessageSquare, ChevronRight, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { MessageSquare, ChevronRight, CheckCircle2, AlertTriangle, RefreshCw } from 'lucide-react';
 import { motion } from 'motion/react';
-import { assistantDetails } from '../../data/mockData';
+import { toast } from 'sonner';
 import { getAssistantConfig } from '../../api/gateway';
 import { evaluateChatAbility, getTrainingProgress, sendTrainingChat, updateTrainingProgress } from '../../api/training';
 import { PersonaSkillsForm, type PersonaSkillsValue } from '../assistant-config';
@@ -34,36 +34,39 @@ export function ChatAbilityPanel({ assistantId }: Props) {
   const [sendError, setSendError] = useState<string | null>(null);
   const [progressScore, setProgressScore] = useState<number | null>(null);
 
-  const detail = assistantDetails[assistantId];
-
-  useEffect(() => {
+  const loadPanelData = useCallback(async () => {
     if (!assistantId) return;
     setLoading(true);
-    Promise.all([
-      getTrainingProgress(assistantId).then((p) => {
-        if (p.chat?.score != null) setProgressScore(p.chat.score);
-      }).catch(() => {}),
-      getAssistantConfig(assistantId).then((config) => {
-        if (config.persona) {
-          const desc = config.persona.description ?? '';
-          const core = (config.persona.coreResponsibilities ?? []).join('\n\n');
-          setPersonaSkills((prev) => ({
-            ...prev,
-            selectedSkills: config.persona!.skillTags ?? prev.selectedSkills,
-            personaText: [desc, core].filter(Boolean).join('\n\n') || prev.personaText,
-          }));
-        }
-      }),
-    ]).catch(() => {
-      if (detail) {
+    setSendError(null);
+    try {
+      const [progress, config] = await Promise.all([
+        getTrainingProgress(assistantId),
+        getAssistantConfig(assistantId),
+      ]);
+      if (progress.chat?.score != null) {
+        setProgressScore(progress.chat.score);
+      }
+      if (config.persona) {
+        const desc = config.persona.description ?? '';
+        const core = (config.persona.coreResponsibilities ?? []).join('\n\n');
         setPersonaSkills((prev) => ({
           ...prev,
-          selectedSkills: detail.persona.skillTags ?? prev.selectedSkills,
-          personaText: [detail.persona.description, ...(detail.persona.coreResponsibilities ?? [])].join('\n\n') || prev.personaText,
+          selectedSkills: config.persona!.skillTags ?? prev.selectedSkills,
+          personaText: [desc, core].filter(Boolean).join('\n\n') || prev.personaText,
         }));
       }
-    }).finally(() => setLoading(false));
-  }, [assistantId, detail]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '加载助手配置与训练进度失败';
+      setSendError(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
+  }, [assistantId]);
+
+  useEffect(() => {
+    void loadPanelData();
+  }, [loadPanelData]);
 
   const handleSend = async () => {
     const text = userInput.trim();
@@ -88,14 +91,19 @@ export function ChatAbilityPanel({ assistantId }: Props) {
   const handleEvaluate = async () => {
     setEvaluating(true);
     setEvalResult(null);
+    setSendError(null);
     try {
       const result = await evaluateChatAbility(assistantId, messages);
       setEvalResult(result);
       setProgressScore(result.score);
       if (!result.passed) setShowConfigEditor(true);
-      updateTrainingProgress(assistantId, {
+      await updateTrainingProgress(assistantId, {
         chat: { score: result.score, lastEvaluatedAt: new Date().toISOString() },
-      }).catch(() => {});
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '聊天能力评估请求失败';
+      setSendError(msg);
+      toast.error(msg);
     } finally {
       setEvaluating(false);
     }
@@ -166,8 +174,15 @@ export function ChatAbilityPanel({ assistantId }: Props) {
           </div>
 
           {sendError && (
-            <div className="flex-shrink-0 px-4 py-2 text-xs text-amber-400 bg-amber-500/10 border-t border-amber-500/20">
-              {sendError}
+            <div className="flex-shrink-0 px-4 py-2 text-xs text-amber-400 bg-amber-500/10 border-t border-amber-500/20 flex items-center justify-between gap-2">
+              <span>{sendError}</span>
+              <button
+                type="button"
+                onClick={() => void loadPanelData()}
+                className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 flex items-center gap-1"
+              >
+                <RefreshCw size={11} /> 重试
+              </button>
             </div>
           )}
           <div className="flex-shrink-0 p-4 border-t border-slate-800/40 flex gap-2">

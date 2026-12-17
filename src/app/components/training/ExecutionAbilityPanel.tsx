@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react';
-import { Wrench, Play, CheckCircle2, XCircle, ChevronDown, ChevronUp } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { Wrench, Play, CheckCircle2, XCircle, ChevronDown, ChevronUp, AlertTriangle, RefreshCw } from 'lucide-react';
 import { motion } from 'motion/react';
-import { assistantDetails } from '../../data/mockData';
+import { toast } from 'sonner';
 import { getAssistantTools, testToolExecution, injectToolUsage, getTrainingProgress, updateTrainingProgress } from '../../api/training';
 
 type Props = { assistantId: string };
@@ -11,16 +11,19 @@ type ToolStatus = 'idle' | 'running' | 'passed' | 'failed';
 export function ExecutionAbilityPanel({ assistantId }: Props) {
   const [tools, setTools] = useState<{ id: string; name: string; category?: string; source?: string }[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [statusMap, setStatusMap] = useState<Record<string, { status: ToolStatus; result?: { passed: boolean; durationMs?: number; error?: string } }>>({});
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [injecting, setInjecting] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadToolsAndProgress = useCallback(async () => {
     setLoading(true);
-    Promise.all([
-      getAssistantTools(assistantId),
-      getTrainingProgress(assistantId).catch(() => null),
-    ]).then(([list, progress]) => {
+    setLoadError(null);
+    try {
+      const [list, progress] = await Promise.all([
+        getAssistantTools(assistantId),
+        getTrainingProgress(assistantId),
+      ]);
       setTools(Array.isArray(list) ? list : []);
       if (progress?.exec?.toolResults?.length) {
         const next: typeof statusMap = {};
@@ -32,13 +35,19 @@ export function ExecutionAbilityPanel({ assistantId }: Props) {
         }
         setStatusMap(next);
       }
-    }).catch(() => {
-      const detail = assistantDetails[assistantId];
-      if (detail?.tools?.length) {
-        setTools(detail.tools.map((t) => ({ id: t.id, name: t.name, category: t.category })));
-      }
-    }).finally(() => setLoading(false));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '加载助手工具列表失败';
+      setLoadError(msg);
+      setTools([]);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
   }, [assistantId]);
+
+  useEffect(() => {
+    void loadToolsAndProgress();
+  }, [loadToolsAndProgress]);
 
   const handleTest = async (toolId: string) => {
     setStatusMap((m) => ({ ...m, [toolId]: { status: 'running' } }));
@@ -68,8 +77,10 @@ export function ExecutionAbilityPanel({ assistantId }: Props) {
         });
         return next;
       });
-    } catch {
-      setStatusMap((m) => ({ ...m, [toolId]: { status: 'failed', result: { passed: false, error: '请求失败' } } }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '工具测试请求失败';
+      toast.error(msg);
+      setStatusMap((m) => ({ ...m, [toolId]: { status: 'failed', result: { passed: false, error: msg } } }));
     }
   };
 
@@ -81,6 +92,10 @@ export function ExecutionAbilityPanel({ assistantId }: Props) {
         examples: [`调用 ${toolId} 的示例`],
       });
       setStatusMap((m) => ({ ...m, [toolId]: { ...m[toolId], status: 'passed' as const } }));
+      toast.success(`已完成 ${toolId} 调用灌输`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '工具调用灌输失败';
+      toast.error(msg);
     } finally {
       setInjecting(null);
     }
@@ -114,6 +129,21 @@ export function ExecutionAbilityPanel({ assistantId }: Props) {
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-2">
+        {loadError && (
+          <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 flex items-center justify-between text-xs text-red-300">
+            <span className="flex items-center gap-2">
+              <AlertTriangle size={14} className="text-red-400" />
+              {loadError}
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadToolsAndProgress()}
+              className="px-2.5 py-1 rounded bg-red-500/20 hover:bg-red-500/30 text-red-200 flex items-center gap-1"
+            >
+              <RefreshCw size={11} /> 重试
+            </button>
+          </div>
+        )}
         {loading ? (
           <div className="text-slate-500 text-sm">加载工具列表...</div>
         ) : tools.length === 0 ? (

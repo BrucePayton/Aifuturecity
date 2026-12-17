@@ -1,26 +1,41 @@
 /**
  * SkillStore - 技能商店页面
- * 技能交易平台的核心页面，用于浏览、搜索、购买技能
+ * 技能交易平台的核心页面，用于浏览、搜索、购买与发布技能。
+ *
+ * P0 规范：彻底移除静默 Mock 兜底，
+ * 网关异常时显式展示错误横幅、`sonner` Toast 与重试按钮。
  */
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import { toast } from "sonner";
 import {
   Search,
-  Filter,
   Star,
   TrendingUp,
-  Clock,
-  Users,
   Plus,
   ChevronRight,
-  Heart,
   ShoppingCart,
-  Tag,
   Award,
   DollarSign,
+  AlertCircle,
+  RefreshCw,
 } from "lucide-react";
-import { skillMarketplaceApi, SKILL_CATEGORIES, type Skill, type PaginatedResponse } from "../api/skill-marketplace";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "../components/ui/card";
+import {
+  skillMarketplaceApi,
+  SKILL_CATEGORIES,
+  type Skill,
+  type SkillListQuery,
+  type Order,
+} from "../api/skill-marketplace";
+import { useAuth } from "../context/AuthContext";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Badge } from "../components/ui/badge";
@@ -34,56 +49,90 @@ import {
 } from "../components/ui/select";
 import { Skeleton } from "../components/ui/skeleton";
 
-// 模拟用户 ID（实际应从认证获取）
-const CURRENT_USER_ID = "user-001";
+function ErrorBanner({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 mb-6 flex items-center justify-between gap-4">
+      <div className="flex items-center gap-3 text-sm text-red-300">
+        <AlertCircle className="h-5 w-5 text-red-400 flex-shrink-0" />
+        <span>网关请求失败：{message}</span>
+      </div>
+      <Button variant="outline" size="sm" onClick={onRetry} className="gap-1.5">
+        <RefreshCw className="h-4 w-4" />
+        重试
+      </Button>
+    </div>
+  );
+}
 
 export function SkillStore() {
+  const { userId } = useAuth();
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
-  const [sortBy, setSortBy] = useState<string>("createdAt");
+  const [sortBy, setSortBy] = useState<NonNullable<SkillListQuery["sortBy"]>>("createdAt");
   const [activeTab, setActiveTab] = useState("browse");
 
-  useEffect(() => {
-    loadSkills();
-  }, [selectedCategory, sortBy]);
-
-  const loadSkills = async () => {
+  const loadSkills = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const query: any = { limit: 20 };
+      const query: SkillListQuery = {
+        limit: 20,
+        sortBy,
+      };
       if (selectedCategory !== "all") {
         query.category = selectedCategory;
       }
-      if (searchQuery) {
-        query.search = searchQuery;
+      if (searchQuery.trim()) {
+        query.search = searchQuery.trim();
       }
-      query.sortBy = sortBy;
 
       const response = await skillMarketplaceApi.listSkills(query);
-      setSkills(response.items);
-    } catch (error) {
-      console.error("Failed to load skills:", error);
-      // 使用模拟数据作为后备
-      setSkills(getMockSkills());
+      setSkills(Array.isArray(response?.items) ? response.items : []);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "无法获取技能列表";
+      setError(msg);
+      setSkills([]);
+      toast.error(`加载技能商店失败: ${msg}`);
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedCategory, sortBy, searchQuery]);
+
+  useEffect(() => {
+    void loadSkills();
+  }, [selectedCategory, sortBy]);
 
   const handleSearch = () => {
-    loadSkills();
+    void loadSkills();
   };
 
-  const formatPrice = (pricing: Skill["pricing"]) => {
-    if (pricing.type === "negotiable") return "价格面议";
-    if (pricing.type === "hourly") return `${pricing.rate} ETH/小时`;
-    return `${pricing.amount || 0} ETH`;
-  };
-
-  const getCategoryLabel = (category: string) => {
-    return SKILL_CATEGORIES.find((c) => c.value === category)?.label || category;
+  const handlePurchase = async (skill: Skill) => {
+    const amount =
+      skill.pricing.type === "hourly"
+        ? skill.pricing.rate ?? 0.01
+        : skill.pricing.amount ?? 0.01;
+    try {
+      const order = await skillMarketplaceApi.createOrder({
+        skillId: skill.id,
+        buyerId: userId,
+        sellerId: skill.ownerId,
+        amount,
+      });
+      toast.success(`下单成功，订单号: ${order.id}`);
+      setActiveTab("orders");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "创建订单失败";
+      toast.error(`购买技能失败: ${msg}`);
+    }
   };
 
   return (
@@ -100,10 +149,21 @@ export function SkillStore() {
                 发现并购买 AI 技能，让你的工作效率翻倍
               </p>
             </div>
-            <Button onClick={() => setActiveTab("create")} className="gap-2">
-              <Plus className="h-4 w-4" />
-              发布技能
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                onClick={() => void loadSkills()}
+                disabled={loading}
+                className="gap-2"
+              >
+                <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+                刷新
+              </Button>
+              <Button onClick={() => setActiveTab("create")} className="gap-2">
+                <Plus className="h-4 w-4" />
+                发布技能
+              </Button>
+            </div>
           </div>
         </div>
       </div>
@@ -137,7 +197,12 @@ export function SkillStore() {
                 ))}
               </SelectContent>
             </Select>
-            <Select value={sortBy} onValueChange={setSortBy}>
+            <Select
+              value={sortBy}
+              onValueChange={(v) =>
+                setSortBy(v as NonNullable<SkillListQuery["sortBy"]>)
+              }
+            >
               <SelectTrigger className="w-[180px]">
                 <SelectValue placeholder="排序方式" />
               </SelectTrigger>
@@ -148,6 +213,9 @@ export function SkillStore() {
                 <SelectItem value="price">价格</SelectItem>
               </SelectContent>
             </Select>
+            <Button variant="secondary" onClick={handleSearch}>
+              搜索
+            </Button>
           </div>
         </div>
 
@@ -160,7 +228,8 @@ export function SkillStore() {
           </TabsList>
 
           <TabsContent value="browse">
-            {/* Skills Grid */}
+            {error && <ErrorBanner message={error} onRetry={() => void loadSkills()} />}
+
             {loading ? (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {[...Array(6)].map((_, i) => (
@@ -178,35 +247,45 @@ export function SkillStore() {
                   </Card>
                 ))}
               </div>
-            ) : skills.length === 0 ? (
+            ) : !error && skills.length === 0 ? (
               <div className="text-center py-12">
                 <TrendingUp className="h-12 w-12 mx-auto text-slate-400 mb-4" />
                 <h3 className="text-lg font-medium text-slate-900 dark:text-white">
-                  暂无技能
+                  暂无已上架技能
                 </h3>
                 <p className="text-slate-600 dark:text-slate-400 mt-1">
-                  成为第一个发布技能的人！
+                  成为第一个在网关发布技能的人！
                 </p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {skills.map((skill) => (
-                  <SkillCard key={skill.id} skill={skill} />
+                  <SkillCard
+                    key={skill.id}
+                    skill={skill}
+                    onPurchase={() => void handlePurchase(skill)}
+                  />
                 ))}
               </div>
             )}
           </TabsContent>
 
           <TabsContent value="my-skills">
-            <MySkills userId={CURRENT_USER_ID} />
+            <MySkills userId={userId} />
           </TabsContent>
 
           <TabsContent value="orders">
-            <MyOrders userId={CURRENT_USER_ID} />
+            <MyOrders userId={userId} />
           </TabsContent>
 
           <TabsContent value="create">
-            <CreateSkill onSuccess={() => setActiveTab("browse")} />
+            <CreateSkill
+              userId={userId}
+              onSuccess={() => {
+                setActiveTab("browse");
+                void loadSkills();
+              }}
+            />
           </TabsContent>
         </Tabs>
       </div>
@@ -214,12 +293,17 @@ export function SkillStore() {
   );
 }
 
-// Skill Card Component
-function SkillCard({ skill }: { skill: Skill }) {
+function SkillCard({
+  skill,
+  onPurchase,
+}: {
+  skill: Skill;
+  onPurchase: () => void;
+}) {
   const formatPrice = (pricing: Skill["pricing"]) => {
     if (pricing.type === "negotiable") return "价格面议";
-    if (pricing.type === "hourly") return `${pricing.rate} ETH/小时`;
-    return `${pricing.amount} ETH`;
+    if (pricing.type === "hourly") return `${pricing.rate ?? 0} ETH/小时`;
+    return `${pricing.amount ?? 0} ETH`;
   };
 
   const getCategoryLabel = (category: string) => {
@@ -236,7 +320,7 @@ function SkillCard({ skill }: { skill: Skill }) {
           <div className="flex items-center gap-1 text-amber-500">
             <Star className="h-4 w-4 fill-current" />
             <span className="text-sm font-medium">
-              {skill.stats.avgRating.toFixed(1)}
+              {(skill.stats?.avgRating ?? 0).toFixed(1)}
             </span>
           </div>
         </div>
@@ -247,7 +331,7 @@ function SkillCard({ skill }: { skill: Skill }) {
       </CardHeader>
       <CardContent>
         <div className="flex flex-wrap gap-2 mb-3">
-          {skill.tags.slice(0, 3).map((tag) => (
+          {(skill.tags ?? []).slice(0, 3).map((tag) => (
             <Badge key={tag} variant="outline" className="text-xs">
               {tag}
             </Badge>
@@ -256,11 +340,11 @@ function SkillCard({ skill }: { skill: Skill }) {
         <div className="grid grid-cols-2 gap-2 text-sm text-slate-600 dark:text-slate-400">
           <div className="flex items-center gap-1">
             <ShoppingCart className="h-4 w-4" />
-            <span>{skill.stats.salesCount} 销量</span>
+            <span>{skill.stats?.salesCount ?? 0} 销量</span>
           </div>
           <div className="flex items-center gap-1">
             <TrendingUp className="h-4 w-4" />
-            <span>{skill.stats.viewCount} 浏览</span>
+            <span>{skill.stats?.viewCount ?? 0} 浏览</span>
           </div>
         </div>
       </CardContent>
@@ -268,7 +352,7 @@ function SkillCard({ skill }: { skill: Skill }) {
         <div className="text-lg font-bold text-slate-900 dark:text-white">
           {formatPrice(skill.pricing)}
         </div>
-        <Button size="sm">
+        <Button size="sm" onClick={onPurchase}>
           立即购买
           <ChevronRight className="h-4 w-4 ml-1" />
         </Button>
@@ -277,23 +361,44 @@ function SkillCard({ skill }: { skill: Skill }) {
   );
 }
 
-// My Skills Component
 function MySkills({ userId }: { userId: string }) {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    loadMySkills();
-  }, [userId]);
-
-  const loadMySkills = async () => {
+  const loadMySkills = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
       const response = await skillMarketplaceApi.listSkills({ ownerId: userId });
-      setSkills(response.items);
-    } catch (error) {
-      setSkills(getMockSkills().filter((s) => s.ownerId === userId));
+      setSkills(Array.isArray(response?.items) ? response.items : []);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "加载我的技能失败";
+      setError(msg);
+      setSkills([]);
+      toast.error(`加载我的技能失败: ${msg}`);
     } finally {
       setLoading(false);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    void loadMySkills();
+  }, [loadMySkills]);
+
+  const handleToggleStatus = async (skill: Skill) => {
+    try {
+      if (skill.status === "draft") {
+        await skillMarketplaceApi.publishSkill(skill.id);
+        toast.success(`技能「${skill.name}」已发布`);
+      } else {
+        await skillMarketplaceApi.deleteSkill(skill.id);
+        toast.success(`技能「${skill.name}」已下架`);
+      }
+      await loadMySkills();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "更新技能状态失败";
+      toast.error(msg);
     }
   };
 
@@ -301,30 +406,44 @@ function MySkills({ userId }: { userId: string }) {
     return <div className="text-center py-8">加载中...</div>;
   }
 
-  if (skills.length === 0) {
-    return (
-      <div className="text-center py-12">
-        <Award className="h-12 w-12 mx-auto text-slate-400 mb-4" />
-        <h3 className="text-lg font-medium text-slate-900 dark:text-white">
-          你还没有发布技能
-        </h3>
-        <p className="text-slate-600 dark:text-slate-400 mt-1">
-          成为卖家，开始赚取收入！
-        </p>
-      </div>
-    );
-  }
-
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-      {skills.map((skill) => (
-        <MySkillCard key={skill.id} skill={skill} />
-      ))}
+    <div>
+      {error && (
+        <ErrorBanner message={error} onRetry={() => void loadMySkills()} />
+      )}
+
+      {!error && skills.length === 0 ? (
+        <div className="text-center py-12">
+          <Award className="h-12 w-12 mx-auto text-slate-400 mb-4" />
+          <h3 className="text-lg font-medium text-slate-900 dark:text-white">
+            你还没有发布技能
+          </h3>
+          <p className="text-slate-600 dark:text-slate-400 mt-1">
+            成为卖家，开始赚取收入！
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {skills.map((skill) => (
+            <MySkillCard
+              key={skill.id}
+              skill={skill}
+              onToggleStatus={() => void handleToggleStatus(skill)}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-function MySkillCard({ skill }: { skill: Skill }) {
+function MySkillCard({
+  skill,
+  onToggleStatus,
+}: {
+  skill: Skill;
+  onToggleStatus: () => void;
+}) {
   const statusColors = {
     draft: "bg-slate-100 text-slate-800",
     published: "bg-green-100 text-green-800",
@@ -341,10 +460,14 @@ function MySkillCard({ skill }: { skill: Skill }) {
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between">
-          <Badge className={statusColors[skill.status]}>{statusLabels[skill.status]}</Badge>
+          <Badge className={statusColors[skill.status]}>
+            {statusLabels[skill.status]}
+          </Badge>
           <div className="flex items-center gap-1 text-amber-500">
             <DollarSign className="h-4 w-4" />
-            <span className="text-sm font-medium">{skill.stats.totalEarnings.toFixed(4)} ETH</span>
+            <span className="text-sm font-medium">
+              {(skill.stats?.totalEarnings ?? 0).toFixed(4)} ETH
+            </span>
           </div>
         </div>
         <CardTitle className="text-lg mt-2">{skill.name}</CardTitle>
@@ -352,29 +475,33 @@ function MySkillCard({ skill }: { skill: Skill }) {
       <CardContent>
         <div className="grid grid-cols-3 gap-2 text-sm">
           <div className="text-center p-2 bg-slate-50 dark:bg-slate-800 rounded">
-            <div className="font-bold">{skill.stats.salesCount}</div>
+            <div className="font-bold">{skill.stats?.salesCount ?? 0}</div>
             <div className="text-xs text-slate-500">销量</div>
           </div>
           <div className="text-center p-2 bg-slate-50 dark:bg-slate-800 rounded">
-            <div className="font-bold">{skill.stats.viewCount}</div>
+            <div className="font-bold">{skill.stats?.viewCount ?? 0}</div>
             <div className="text-xs text-slate-500">浏览</div>
           </div>
           <div className="text-center p-2 bg-slate-50 dark:bg-slate-800 rounded">
-            <div className="font-bold">{skill.stats.avgRating.toFixed(1)}</div>
+            <div className="font-bold">
+              {(skill.stats?.avgRating ?? 0).toFixed(1)}
+            </div>
             <div className="text-xs text-slate-500">评分</div>
           </div>
         </div>
       </CardContent>
       <CardFooter className="gap-2">
-        <Button variant="outline" size="sm" className="flex-1">
-          编辑
-        </Button>
         {skill.status === "draft" ? (
-          <Button size="sm" className="flex-1">
+          <Button size="sm" className="w-full" onClick={onToggleStatus}>
             发布
           </Button>
         ) : (
-          <Button variant="outline" size="sm" className="flex-1">
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-full"
+            onClick={onToggleStatus}
+          >
             下架
           </Button>
         )}
@@ -383,77 +510,136 @@ function MySkillCard({ skill }: { skill: Skill }) {
   );
 }
 
-// My Orders Component
 function MyOrders({ userId }: { userId: string }) {
-  const [orders, setOrders] = useState<any[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [lookupOrderId, setLookupOrderId] = useState("");
 
-  useEffect(() => {
-    // 模拟加载订单
-    setTimeout(() => {
-      setOrders(getMockOrders());
+  const loadOrders = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const list = await skillMarketplaceApi.listOrdersByBuyer(userId);
+      setOrders(list);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "加载订单列表失败";
+      setError(msg);
+      setOrders([]);
+      toast.error(`加载订单失败: ${msg}`);
+    } finally {
       setLoading(false);
-    }, 500);
+    }
   }, [userId]);
 
-  if (loading) {
-    return <div className="text-center py-8">加载中...</div>;
-  }
+  useEffect(() => {
+    void loadOrders();
+  }, [loadOrders]);
 
-  if (orders.length === 0) {
-    return (
-      <div className="text-center py-12">
-        <ShoppingCart className="h-12 w-12 mx-auto text-slate-400 mb-4" />
-        <h3 className="text-lg font-medium text-slate-900 dark:text-white">
-          暂无订单
-        </h3>
-        <p className="text-slate-600 dark:text-slate-400 mt-1">
-          浏览技能商店，发现感兴趣的内容！
-        </p>
-      </div>
-    );
+  const handleLookupById = async () => {
+    const id = lookupOrderId.trim();
+    if (!id) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const order = await skillMarketplaceApi.getOrder(id);
+      setOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
+      setLookupOrderId("");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "查询订单失败";
+      setError(msg);
+      toast.error(`查询订单失败: ${msg}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (loading) {
+    return <div className="text-center py-8">正在从网关加载订单...</div>;
   }
 
   return (
     <div className="space-y-4">
-      {orders.map((order) => (
-        <Card key={order.id}>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h4 className="font-medium">{order.skillName}</h4>
-                <p className="text-sm text-slate-500">
-                  {new Date(order.createdAt).toLocaleDateString()}
-                </p>
-              </div>
-              <div className="text-right">
-                <div className="font-bold">{order.amount} ETH</div>
-                <Badge
-                  variant={
-                    order.status === "completed"
-                      ? "default"
+      <div className="flex gap-2 max-w-md">
+        <Input
+          placeholder="按订单 ID 精确查询 (/api/orders/:id)..."
+          value={lookupOrderId}
+          onChange={(e) => setLookupOrderId(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && void handleLookupById()}
+        />
+        <Button variant="outline" onClick={() => void handleLookupById()}>
+          查询
+        </Button>
+      </div>
+
+      {error && (
+        <ErrorBanner message={error} onRetry={() => void loadOrders()} />
+      )}
+
+      {!error && orders.length === 0 ? (
+        <div className="text-center py-12">
+          <ShoppingCart className="h-12 w-12 mx-auto text-slate-400 mb-4" />
+          <h3 className="text-lg font-medium text-slate-900 dark:text-white">
+            暂无订单记录
+          </h3>
+          <p className="text-slate-600 dark:text-slate-400 mt-1">
+            浏览技能商店，发现感兴趣的内容！
+          </p>
+        </div>
+      ) : (
+        orders.map((order) => (
+          <Card key={order.id}>
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="font-medium font-mono text-sm">
+                    订单 #{order.id}
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    技能 ID: {order.skillId} ·{" "}
+                    {new Date(order.createdAt).toLocaleString()}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <div className="font-bold">{order.amount} ETH</div>
+                  <Badge
+                    variant={
+                      order.status === "completed"
+                        ? "default"
+                        : order.status === "pending"
+                          ? "secondary"
+                          : "outline"
+                    }
+                  >
+                    {order.status === "completed"
+                      ? "已完成"
                       : order.status === "pending"
-                      ? "secondary"
-                      : "outline"
-                  }
-                >
-                  {order.status === "completed" ? "已完成" : order.status === "pending" ? "待支付" : order.status}
-                </Badge>
+                        ? "待支付"
+                        : order.status}
+                  </Badge>
+                </div>
               </div>
-            </div>
-          </CardContent>
-        </Card>
-      ))}
+            </CardContent>
+          </Card>
+        ))
+      )}
     </div>
   );
 }
 
-// Create Skill Component
-function CreateSkill({ onSuccess }: { onSuccess: () => void }) {
+function CreateSkill({
+  userId,
+  onSuccess,
+}: {
+  userId: string;
+  onSuccess: () => void;
+}) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("general");
-  const [pricingType, setPricingType] = useState<"fixed" | "hourly" | "negotiable">("fixed");
+  const [pricingType, setPricingType] = useState<
+    "fixed" | "hourly" | "negotiable"
+  >("fixed");
   const [price, setPrice] = useState("");
   const [hourlyRate, setHourlyRate] = useState("");
   const [tags, setTags] = useState("");
@@ -470,21 +656,27 @@ function CreateSkill({ onSuccess }: { onSuccess: () => void }) {
         pricingType === "fixed"
           ? { type: pricingType, amount: parseFloat(price) }
           : pricingType === "hourly"
-          ? { type: pricingType, rate: parseFloat(hourlyRate), minHours: 1 }
-          : { type: pricingType };
+            ? { type: pricingType, rate: parseFloat(hourlyRate), minHours: 1 }
+            : { type: pricingType };
 
       await skillMarketplaceApi.createSkill({
         name,
         description,
         category,
         pricing,
-        tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
-        ownerId: CURRENT_USER_ID,
+        tags: tags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean),
+        ownerId: userId,
       });
 
+      toast.success("技能发布成功");
       onSuccess();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "创建失败");
+      const msg = err instanceof Error ? err.message : "创建失败";
+      setError(msg);
+      toast.error(`发布技能失败: ${msg}`);
     } finally {
       setLoading(false);
     }
@@ -496,10 +688,13 @@ function CreateSkill({ onSuccess }: { onSuccess: () => void }) {
         <CardTitle>发布新技能</CardTitle>
         <CardDescription>创建一个新的技能供其他用户购买</CardDescription>
       </CardHeader>
-      <form onSubmit={handleSubmit}>
+      <form onSubmit={(e) => void handleSubmit(e)}>
         <CardContent className="space-y-4">
           {error && (
-            <div className="p-3 bg-red-50 text-red-600 rounded-md text-sm">{error}</div>
+            <div className="p-3 bg-red-500/10 border border-red-500/30 text-red-400 rounded-md text-sm flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 flex-shrink-0" />
+              <span>{error}</span>
+            </div>
           )}
 
           <div className="space-y-2">
@@ -543,7 +738,9 @@ function CreateSkill({ onSuccess }: { onSuccess: () => void }) {
             <label className="text-sm font-medium">定价方式</label>
             <Select
               value={pricingType}
-              onValueChange={(v: any) => setPricingType(v)}
+              onValueChange={(v) =>
+                setPricingType(v as "fixed" | "hourly" | "negotiable")
+              }
             >
               <SelectTrigger>
                 <SelectValue />
@@ -601,74 +798,4 @@ function CreateSkill({ onSuccess }: { onSuccess: () => void }) {
       </form>
     </Card>
   );
-}
-
-// Mock Data (临时使用)
-function getMockSkills(): Skill[] {
-  return [
-    {
-      id: "skill-001",
-      tenantId: "default",
-      ownerId: "user-002",
-      name: "Python 数据分析专家",
-      description: "专业的数据分析服务，包括数据清洗、可视化、统计分析和机器学习模型构建。",
-      category: "data-analyst",
-      pricing: { type: "fixed", amount: 0.1 },
-      commissionRate: 0.1,
-      status: "published",
-      stats: { viewCount: 156, salesCount: 23, avgRating: 4.8, totalEarnings: 2.1 },
-      tags: ["Python", "数据分析", "Pandas"],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-    {
-      id: "skill-002",
-      tenantId: "default",
-      ownerId: "user-003",
-      name: "React 前端开发",
-      description: "快速构建高质量的 React 应用，包含组件设计、性能优化和测试。",
-      category: "software-engineer",
-      pricing: { type: "hourly", rate: 0.02, minHours: 1 },
-      commissionRate: 0.1,
-      status: "published",
-      stats: { viewCount: 234, salesCount: 45, avgRating: 4.9, totalEarnings: 4.5 },
-      tags: ["React", "TypeScript", "前端"],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-    {
-      id: "skill-003",
-      tenantId: "default",
-      ownerId: "user-004",
-      name: "智能合约审计",
-      description: "专业的智能合约安全审计，发现潜在漏洞和安全隐患。",
-      category: "qa-tester",
-      pricing: { type: "fixed", amount: 0.5 },
-      commissionRate: 0.1,
-      status: "published",
-      stats: { viewCount: 89, salesCount: 12, avgRating: 4.7, totalEarnings: 5.4 },
-      tags: ["Solidity", "安全", "审计"],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-  ];
-}
-
-function getMockOrders() {
-  return [
-    {
-      id: "order-001",
-      skillName: "Python 数据分析服务",
-      amount: 0.1,
-      status: "completed",
-      createdAt: "2026-03-15",
-    },
-    {
-      id: "order-002",
-      skillName: "React 前端开发",
-      amount: 0.04,
-      status: "pending",
-      createdAt: "2026-04-01",
-    },
-  ];
 }

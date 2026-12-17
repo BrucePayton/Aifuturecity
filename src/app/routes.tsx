@@ -1,5 +1,6 @@
 import { createBrowserRouter, Navigate, useParams } from 'react-router';
 import { Layout } from './components/Layout';
+import { RouteErrorBoundary } from './components/ErrorBoundary';
 
 function RedirectEditToConfig() {
   const { id } = useParams<{ id: string }>();
@@ -30,29 +31,30 @@ export const router = createBrowserRouter([
   {
     path: '/',
     Component: Layout,
+    errorElement: <RouteErrorBoundary />,
     children: [
       { index: true, element: <Navigate to="/dashboard" replace /> },
-      { path: 'dashboard', Component: Dashboard },
-      { path: 'dashboard/assistants', Component: AssistantManage },
-      { path: 'dashboard/assistants/new', Component: AssistantWizard },
-      { path: 'dashboard/assistants/:id/config', Component: AssistantConfigPage },
-      { path: 'dashboard/assistants/:id/edit', Component: RedirectEditToConfig },
-      { path: 'dashboard/training', Component: TrainingGroundIndex },
-      { path: 'dashboard/training/:assistantId', Component: TrainingSession },
-      { path: 'marketplace', Component: Marketplace },
-      { path: 'skill-store', Component: SkillStore },
-      { path: 'topup', Component: TopUpPage },
-      { path: 'withdraw', Component: WithdrawPage },
-      { path: 'workspace', Component: WorkspaceList },
-      { path: 'workspace/:workspaceId', Component: Workspace },
-      { path: 'avatar', Component: AvatarCity },
-      { path: 'wallet', Component: Wallet },
-      { path: 'insights', Component: Insights },
-      { path: 'ecosystem', Component: Ecosystem },
-      { path: 'teams', Component: TeamPage },
-      { path: 'cluster', Component: ClusterPage },
-      { path: 'queue', Component: QueuePage },
-      { path: 'tasks/:taskId', Component: TaskDetailPage },
+      { path: 'dashboard', Component: Dashboard, errorElement: <RouteErrorBoundary /> },
+      { path: 'dashboard/assistants', Component: AssistantManage, errorElement: <RouteErrorBoundary /> },
+      { path: 'dashboard/assistants/new', Component: AssistantWizard, errorElement: <RouteErrorBoundary /> },
+      { path: 'dashboard/assistants/:id/config', Component: AssistantConfigPage, errorElement: <RouteErrorBoundary /> },
+      { path: 'dashboard/assistants/:id/edit', Component: RedirectEditToConfig, errorElement: <RouteErrorBoundary /> },
+      { path: 'dashboard/training', Component: TrainingGroundIndex, errorElement: <RouteErrorBoundary /> },
+      { path: 'dashboard/training/:assistantId', Component: TrainingSession, errorElement: <RouteErrorBoundary /> },
+      { path: 'marketplace', Component: Marketplace, errorElement: <RouteErrorBoundary /> },
+      { path: 'skill-store', Component: SkillStore, errorElement: <RouteErrorBoundary /> },
+      { path: 'topup', Component: TopUpPage, errorElement: <RouteErrorBoundary /> },
+      { path: 'withdraw', Component: WithdrawPage, errorElement: <RouteErrorBoundary /> },
+      { path: 'workspace', Component: WorkspaceList, errorElement: <RouteErrorBoundary /> },
+      { path: 'workspace/:workspaceId', Component: Workspace, errorElement: <RouteErrorBoundary /> },
+      { path: 'avatar', Component: AvatarCity, errorElement: <RouteErrorBoundary /> },
+      { path: 'wallet', Component: Wallet, errorElement: <RouteErrorBoundary /> },
+      { path: 'insights', Component: Insights, errorElement: <RouteErrorBoundary /> },
+      { path: 'ecosystem', Component: Ecosystem, errorElement: <RouteErrorBoundary /> },
+      { path: 'teams', Component: TeamPage, errorElement: <RouteErrorBoundary /> },
+      { path: 'cluster', Component: ClusterPage, errorElement: <RouteErrorBoundary /> },
+      { path: 'queue', Component: QueuePage, errorElement: <RouteErrorBoundary /> },
+      { path: 'tasks/:taskId', Component: TaskDetailPage, errorElement: <RouteErrorBoundary /> },
     ],
   },
 ]);

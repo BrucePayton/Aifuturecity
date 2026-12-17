@@ -1,4 +1,5 @@
-import { GATEWAY_HTTP_URL, GATEWAY_WS_URL } from './gateway';
+import { apiFetch } from './client';
+import { wsHub } from './ws-hub';
 
 export type AgentDialectId =
   | 'openclaw'
@@ -11,6 +12,59 @@ export type AgentEffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
 export type WorktreeIsolationMode = 'current' | 'new-child' | 'new-top-level';
 export type HostPlacementTarget = 'local' | 'paired-server' | 'ephemeral-vm';
 export type WorktreeLeaseStatus = 'active' | 'merged_cleaned' | 'abandoned_cleaned';
+
+// --- P0 Node Bridge & Execution Node Contracts (`@aifc/protocol/node-bridge`) ---
+
+export type NodeHostType = 'orca' | 'openclaw' | 'local-cli' | 'cloud-runner';
+export type SandboxBackend =
+  | 'seatbelt'
+  | 'docker'
+  | 'ephemeral-vm'
+  | 'process-guarded';
+export type NodeActiveStatus = 'idle' | 'busy' | 'draining';
+export type NodeStatus = NodeActiveStatus | 'offline';
+
+export interface NodeCapabilities {
+  dialects: AgentDialectId[];
+  supportsWorktree: boolean;
+  sandboxBackends: SandboxBackend[];
+  maxConcurrentSlots: number;
+}
+
+export interface NodeSummary {
+  nodeId: string;
+  tenantId: string;
+  hostType: NodeHostType;
+  hostname: string;
+  status: NodeStatus;
+  activeSlots: number;
+  maxSlots: number;
+  capabilities: NodeCapabilities;
+  repoRoots: string[];
+  lastHeartbeatAt: number;
+  connected?: boolean;
+  updatedAt?: number;
+}
+
+export interface ListNodesResponse {
+  ok: true;
+  nodes: NodeSummary[];
+}
+
+export type DispatchLogStream = 'stdout' | 'stderr';
+
+export interface DispatchLogEventData {
+  dispatchId: string;
+  runId: string;
+  taskId?: string;
+  nodeId?: string;
+  stream: DispatchLogStream;
+  chunk: string;
+  seq: number;
+  ts: number;
+}
+
+// --- Orchestration Runtime Types ---
 
 export type WorktreeLease = {
   leaseId: string;
@@ -85,6 +139,11 @@ export type WorkerDispatch = {
   runId: string;
   taskId: string;
   assistantId: string;
+  nodeId?: string;
+  command?: string;
+  repoRoot?: string;
+  gateCommand?: string;
+  runtimeMode?: 'real' | 'simulated';
   agentDialect: AgentDialectId;
   effort: AgentEffortLevel;
   worktreeLease: WorktreeLease;
@@ -148,11 +207,13 @@ export type NeedsYouItem = {
 export type OrchestrationRun = {
   runId: string;
   workspaceId: string;
+  tenantId?: string;
   title: string;
   goal: string;
   repository: string;
   baseBranch: string;
   status: 'active' | 'needs_you' | 'completed' | 'failed';
+  runtimeMode?: 'real' | 'simulated';
   createdAt: number;
   updatedAt: number;
 };
@@ -178,30 +239,25 @@ export type MemoryLedgerPayload = {
   markdown: string;
 };
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${GATEWAY_HTTP_URL}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
+export async function fetchExecutionNodes(query?: {
+  tenantId?: string;
+  status?: NodeStatus;
+}): Promise<NodeSummary[]> {
+  const params = new URLSearchParams();
+  if (query?.tenantId) params.set('tenantId', query.tenantId);
+  if (query?.status) params.set('status', query.status);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const data = await apiFetch<ListNodesResponse>(`/api/nodes${qs}`, {
+    cache: 'no-store',
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const errMsg =
-      (data as { error?: string; message?: string })?.error ||
-      (data as { message?: string })?.message ||
-      `Gateway HTTP ${res.status}`;
-    throw new Error(errMsg);
-  }
-  return data as T;
+  return Array.isArray(data?.nodes) ? data.nodes : [];
 }
 
 export async function fetchOrchestrationRuns(
   workspaceId?: string,
 ): Promise<OrchestrationRunSnapshot[]> {
   const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : '';
-  const data = await requestJson<{ runs: OrchestrationRunSnapshot[] }>(
+  const data = await apiFetch<{ runs: OrchestrationRunSnapshot[] }>(
     `/api/orchestration/runs${qs}`,
   );
   return data.runs;
@@ -210,7 +266,7 @@ export async function fetchOrchestrationRuns(
 export async function fetchOrchestrationRun(
   runId: string,
 ): Promise<OrchestrationRunSnapshot> {
-  return requestJson<OrchestrationRunSnapshot>(
+  return apiFetch<OrchestrationRunSnapshot>(
     `/api/orchestration/runs/${encodeURIComponent(runId)}`,
   );
 }
@@ -221,7 +277,7 @@ export async function createOrchestrationRun(input: {
   repository?: string;
   baseBranch?: string;
 }): Promise<OrchestrationRunSnapshot> {
-  return requestJson<OrchestrationRunSnapshot>('/api/orchestration/runs', {
+  return apiFetch<OrchestrationRunSnapshot>('/api/orchestration/runs', {
     method: 'POST',
     body: JSON.stringify(input),
   });
@@ -231,23 +287,45 @@ export async function startWorkerDispatch(
   runId: string,
   input: {
     taskId: string;
+    nodeId?: string;
+    command?: string;
+    repoRoot?: string;
+    gateCommand?: string;
     agentDialect?: AgentDialectId;
     effort?: AgentEffortLevel;
     worktreeMode?: WorktreeIsolationMode;
     hostPlacement?: HostPlacementTarget;
+    keepOpen?: boolean;
   },
 ): Promise<{ dispatch: WorkerDispatch; snapshot: OrchestrationRunSnapshot }> {
-  return requestJson(`/api/orchestration/runs/${encodeURIComponent(runId)}/dispatches`, {
+  return apiFetch(`/api/orchestration/runs/${encodeURIComponent(runId)}/dispatches`, {
     method: 'POST',
     body: JSON.stringify(input),
   });
+}
+
+export async function cleanupWorkerDispatch(
+  dispatchId: string,
+  force = false,
+): Promise<{
+  cleaned: boolean;
+  dispatch: WorkerDispatch;
+  snapshot: OrchestrationRunSnapshot;
+}> {
+  return apiFetch(
+    `/api/orchestration/dispatches/${encodeURIComponent(dispatchId)}/cleanup`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    },
+  );
 }
 
 export async function replyToOrchestrationMail(
   mailId: string,
   body: string,
 ): Promise<{ mail: OrchestrationMail; snapshot: OrchestrationRunSnapshot }> {
-  return requestJson(`/api/orchestration/mail/${encodeURIComponent(mailId)}/reply`, {
+  return apiFetch(`/api/orchestration/mail/${encodeURIComponent(mailId)}/reply`, {
     method: 'POST',
     body: JSON.stringify({ body }),
   });
@@ -261,7 +339,7 @@ export async function sendOrchestrationMail(input: {
   subject?: string;
   body: string;
 }): Promise<{ mail: OrchestrationMail; snapshot: OrchestrationRunSnapshot }> {
-  return requestJson('/api/orchestration/mail', {
+  return apiFetch('/api/orchestration/mail', {
     method: 'POST',
     body: JSON.stringify(input),
   });
@@ -278,7 +356,7 @@ export async function completeWorkerDispatch(
     changedFiles?: string[];
   },
 ): Promise<OrchestrationRunSnapshot> {
-  return requestJson(
+  return apiFetch(
     `/api/orchestration/dispatches/${encodeURIComponent(dispatchId)}/done`,
     {
       method: 'POST',
@@ -294,7 +372,7 @@ export async function escalateWorkerDispatch(
     detail: string;
   },
 ): Promise<OrchestrationRunSnapshot> {
-  return requestJson(
+  return apiFetch(
     `/api/orchestration/dispatches/${encodeURIComponent(dispatchId)}/escalate`,
     {
       method: 'POST',
@@ -306,12 +384,16 @@ export async function escalateWorkerDispatch(
 export async function retryWorkerDispatch(
   dispatchId: string,
   forceAfterHumanLivenessConfirm = false,
+  options?: { nodeId?: string; command?: string; repoRoot?: string },
 ): Promise<{ dispatch: WorkerDispatch; snapshot: OrchestrationRunSnapshot }> {
-  return requestJson(
+  return apiFetch(
     `/api/orchestration/dispatches/${encodeURIComponent(dispatchId)}/retry`,
     {
       method: 'POST',
-      body: JSON.stringify({ forceAfterHumanLivenessConfirm }),
+      body: JSON.stringify({
+        forceAfterHumanLivenessConfirm,
+        ...(options ?? {}),
+      }),
     },
   );
 }
@@ -319,55 +401,51 @@ export async function retryWorkerDispatch(
 export async function fetchMemoryLedger(
   assistantId = 'local-openclaw-001',
 ): Promise<MemoryLedgerPayload> {
-  return requestJson<MemoryLedgerPayload>(
+  return apiFetch<MemoryLedgerPayload>(
     `/api/orchestration/memory?assistantId=${encodeURIComponent(assistantId)}`,
   );
 }
 
+/**
+ * 复用全局单一 `wsHub` 订阅编排唤醒与状态更新事件（零重复连接、带指数退避重连与 30s 心跳）
+ */
 export function subscribeOrchestrationEvents(
   onWakeupOrUpdate: (eventName: string, payload: unknown) => void,
 ): () => void {
-  if (typeof WebSocket === 'undefined') return () => {};
-  let ws: WebSocket | null = null;
-  let closed = false;
-
-  try {
-    ws = new WebSocket(GATEWAY_WS_URL);
-    ws.onopen = () => {
-      ws?.send(JSON.stringify({ type: 'subscribe' }));
-    };
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(String(ev.data)) as {
-          type?: string;
-          event?: string;
-          payload?: unknown;
-        };
-        if (
-          msg.type === 'event' &&
-          (msg.event === 'orchestration.wakeup' ||
-            msg.event === 'orchestration.updated')
-        ) {
-          onWakeupOrUpdate(msg.event, msg.payload);
-        }
-      } catch {
-        // ignore malformed frames
-      }
-    };
-  } catch {
-    // caller relies on HTTP fetch & explicit error banner
-  }
-
+  const unsubUpdated = wsHub.subscribe('orchestration.updated', (payload) => {
+    onWakeupOrUpdate('orchestration.updated', payload);
+  });
+  const unsubWakeup = wsHub.subscribe('orchestration.wakeup', (payload) => {
+    onWakeupOrUpdate('orchestration.wakeup', payload);
+  });
   return () => {
-    closed = true;
-    if (ws && !closed) {
-      ws.close();
-    } else if (ws) {
-      try {
-        ws.close();
-      } catch {
-        // ignore
-      }
-    }
+    unsubUpdated();
+    unsubWakeup();
   };
+}
+
+/**
+ * 订阅宿主机实时 `dispatch.log` 流式输出帧
+ */
+export function subscribeDispatchLogs(
+  onLog: (log: DispatchLogEventData) => void,
+): () => void {
+  return wsHub.subscribe<DispatchLogEventData>('dispatch.log', (payload) => {
+    if (payload && typeof payload.dispatchId === 'string') {
+      onLog(payload);
+    }
+  });
+}
+
+/**
+ * 订阅宿主机在线状态与槽位实时变更 `node.updated`
+ */
+export function subscribeNodeUpdates(
+  onNodeUpdated: (node: NodeSummary) => void,
+): () => void {
+  return wsHub.subscribe<{ node?: NodeSummary }>('node.updated', (payload) => {
+    if (payload?.node && typeof payload.node.nodeId === 'string') {
+      onNodeUpdated(payload.node);
+    }
+  });
 }
