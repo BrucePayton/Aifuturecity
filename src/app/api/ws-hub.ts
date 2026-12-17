@@ -2,13 +2,20 @@
  * Global Singleton WebSocket Hub (`/ws`)
  *
  * Replaces disparate non-reconnecting WebSocket instances with one shared connection:
+ * - Attaches `?token=<encodeURIComponent(jwt)>` when a valid JWT is present, and automatically
+ *   rotates/reconnects the socket whenever the auth token is minted or refreshed
  * - Exponential backoff auto-reconnect: 1s -> 2s -> 4s -> 8s -> 16s -> max 30s
  * - 30s JSON-RPC `health` keepalive heartbeat
  * - Automatic `connect.challenge` handshake & global event stream subscription
  * - Pure subscription registry outside React state updaters (zero side-effects in setState)
  */
 
-import { GATEWAY_WS_URL } from "./client";
+import {
+  ensureAuthToken,
+  GATEWAY_WS_URL,
+  getValidAuthToken,
+  subscribeAuthState,
+} from "./client";
 
 export type WsHubEventName =
   | "dispatch.log"
@@ -66,10 +73,29 @@ const MAX_RECONNECT_DELAY_MS = 30_000;
 const HEARTBEAT_INTERVAL_MS = 30_000;
 const DEFAULT_RPC_TIMEOUT_MS = 30_000;
 
+export function buildWsUrlWithToken(
+  baseUrl: string,
+  token: string | null,
+): string {
+  if (!token) {
+    return baseUrl;
+  }
+  const cleaned = baseUrl
+    .replace(/([?&])token=[^&]*(&|$)/, (_match, prefix: string, suffix: string) =>
+      suffix === "&" ? prefix : "",
+    )
+    .replace(/[?&]$/, "");
+  const separator = cleaned.includes("?") ? "&" : "?";
+  return `${cleaned}${separator}token=${encodeURIComponent(token)}`;
+}
+
 class GatewayWsHub {
   private socket: WebSocket | null = null;
+  private activeSocketToken: string | null = null;
   private connected = false;
+  private hasStarted = false;
   private manuallyStopped = false;
+  private bootstrappingToken = false;
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -78,6 +104,10 @@ class GatewayWsHub {
   private readonly eventListeners = new Map<string, Set<EventCallback<any>>>();
   private readonly wildcardListeners = new Set<WildcardCallback>();
   private readonly connectionListeners = new Set<ConnectionListener>();
+  private readonly pendingOpenWaiters = new Set<{
+    resolve: () => void;
+    reject: (err: Error) => void;
+  }>();
   private readonly pendingRpc = new Map<
     string,
     {
@@ -87,6 +117,12 @@ class GatewayWsHub {
     }
   >();
 
+  constructor() {
+    subscribeAuthState(() => {
+      this.handleAuthTokenUpdated();
+    });
+  }
+
   isConnected(): boolean {
     return this.connected && this.socket?.readyState === WebSocket.OPEN;
   }
@@ -95,31 +131,62 @@ class GatewayWsHub {
     if (typeof WebSocket === "undefined") {
       return;
     }
+    this.hasStarted = true;
     this.manuallyStopped = false;
+
+    const latestToken = getValidAuthToken();
     if (
       this.socket &&
       (this.socket.readyState === WebSocket.OPEN ||
         this.socket.readyState === WebSocket.CONNECTING)
     ) {
+      if (latestToken && latestToken !== this.activeSocketToken) {
+        this.rotateSocketForNewToken();
+      }
       return;
     }
+
+    if (this.bootstrappingToken) {
+      return;
+    }
+
     this.clearReconnectTimer();
+
+    if (!latestToken) {
+      this.bootstrappingToken = true;
+      void ensureAuthToken().finally(() => {
+        this.bootstrappingToken = false;
+        if (
+          !this.manuallyStopped &&
+          (!this.socket ||
+            (this.socket.readyState !== WebSocket.OPEN &&
+              this.socket.readyState !== WebSocket.CONNECTING))
+        ) {
+          this.openSocket();
+        }
+      });
+      return;
+    }
+
     this.openSocket();
   }
 
   disconnect(): void {
     this.manuallyStopped = true;
+    this.hasStarted = false;
     this.clearReconnectTimer();
     this.stopHeartbeat();
     if (this.socket) {
       const current = this.socket;
       this.socket = null;
+      this.activeSocketToken = null;
       try {
         current.close();
       } catch {
         // ignore close errors
       }
     }
+    this.rejectAllOpenWaiters(new Error("WebSocket manually disconnected"));
     this.rejectAllPendingRpc(new Error("WebSocket manually disconnected"));
     this.setConnected(false);
   }
@@ -162,12 +229,16 @@ class GatewayWsHub {
     };
   }
 
-  sendRpc<TResult = unknown>(
+  async sendRpc<TResult = unknown>(
     method: string,
     params: unknown = {},
     timeoutMs = DEFAULT_RPC_TIMEOUT_MS,
   ): Promise<TResult> {
     this.ensureConnected();
+
+    if (!this.isConnected()) {
+      await this.waitForOpen(Math.min(5_000, timeoutMs));
+    }
 
     return new Promise<TResult>((resolve, reject) => {
       if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
@@ -188,25 +259,102 @@ class GatewayWsHub {
     });
   }
 
-  private openSocket(): void {
-    if (typeof WebSocket === "undefined") {
+  private waitForOpen(waitMs: number): Promise<void> {
+    if (this.isConnected()) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      const waiter = {
+        resolve: () => {
+          clearTimeout(timer);
+          this.pendingOpenWaiters.delete(waiter);
+          resolve();
+        },
+        reject: (err: Error) => {
+          clearTimeout(timer);
+          this.pendingOpenWaiters.delete(waiter);
+          reject(err);
+        },
+      };
+      const timer = setTimeout(() => {
+        this.pendingOpenWaiters.delete(waiter);
+        reject(new Error("网关 WebSocket 连接超时"));
+      }, waitMs);
+      this.pendingOpenWaiters.add(waiter);
+    });
+  }
+
+  private handleAuthTokenUpdated(): void {
+    if (!this.hasStarted || this.manuallyStopped) {
+      return;
+    }
+    const nextToken = getValidAuthToken();
+    if (!nextToken) {
       return;
     }
 
+    if (
+      !this.socket ||
+      (this.socket.readyState !== WebSocket.OPEN &&
+        this.socket.readyState !== WebSocket.CONNECTING)
+    ) {
+      this.reconnectAttempt = 0;
+      this.clearReconnectTimer();
+      if (!this.bootstrappingToken) {
+        this.openSocket();
+      }
+      return;
+    }
+
+    if (nextToken !== this.activeSocketToken) {
+      this.rotateSocketForNewToken();
+    }
+  }
+
+  private rotateSocketForNewToken(): void {
+    this.clearReconnectTimer();
+    this.stopHeartbeat();
+    this.reconnectAttempt = 0;
+
+    if (this.socket) {
+      const staleSocket = this.socket;
+      this.socket = null;
+      this.activeSocketToken = null;
+      try {
+        staleSocket.close();
+      } catch {
+        // ignore close errors on stale socket
+      }
+    }
+
+    this.setConnected(false);
+    this.openSocket();
+  }
+
+  private openSocket(): void {
+    if (typeof WebSocket === "undefined" || this.manuallyStopped) {
+      return;
+    }
+
+    const token = getValidAuthToken();
+    const wsUrl = buildWsUrlWithToken(GATEWAY_WS_URL, token);
+
     let ws: WebSocket;
     try {
-      ws = new WebSocket(GATEWAY_WS_URL);
+      ws = new WebSocket(wsUrl);
     } catch {
       this.scheduleReconnect();
       return;
     }
 
     this.socket = ws;
+    this.activeSocketToken = token;
 
     ws.addEventListener("open", () => {
       if (this.socket !== ws) return;
       this.reconnectAttempt = 0;
       this.setConnected(true);
+      this.resolveAllOpenWaiters();
       this.startHeartbeat(ws);
 
       // Register in gateway RealtimeEventsService global subscriber set
@@ -305,6 +453,7 @@ class GatewayWsHub {
     ws.addEventListener("close", () => {
       if (this.socket !== ws) return;
       this.socket = null;
+      this.activeSocketToken = null;
       this.stopHeartbeat();
       this.rejectAllPendingRpc(new Error("WebSocket 连接已断开"));
       this.setConnected(false);
@@ -368,6 +517,20 @@ class GatewayWsHub {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+  }
+
+  private resolveAllOpenWaiters(): void {
+    for (const waiter of Array.from(this.pendingOpenWaiters)) {
+      waiter.resolve();
+    }
+    this.pendingOpenWaiters.clear();
+  }
+
+  private rejectAllOpenWaiters(error: Error): void {
+    for (const waiter of Array.from(this.pendingOpenWaiters)) {
+      waiter.reject(error);
+    }
+    this.pendingOpenWaiters.clear();
   }
 
   private rejectAllPendingRpc(error: Error): void {

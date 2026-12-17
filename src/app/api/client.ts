@@ -322,12 +322,54 @@ function resolveRequestUrl(pathOrUrl: string): { url: string; pathname: string }
   };
 }
 
-function isTokencurrentlyValid(state: AuthStateSnapshot): boolean {
+function isTokenCurrentlyValid(state: AuthStateSnapshot): boolean {
   if (!state.token) return false;
   if (state.expiresAt != null && Date.now() + 5_000 >= state.expiresAt) {
     return false;
   }
   return true;
+}
+
+/**
+ * Returns the active non-expired JWT (checking in-memory AuthState first,
+ * falling back to `localStorage` if updated externally).
+ */
+export function getValidAuthToken(): string | null {
+  if (isTokenCurrentlyValid(currentAuthState)) {
+    return currentAuthState.token;
+  }
+  const storedToken = readStorage(STORAGE_KEYS.token)?.trim() || null;
+  if (!storedToken) {
+    return null;
+  }
+  const rawExpires = readStorage(STORAGE_KEYS.expiresAt);
+  const expiresAt = rawExpires ? Number(rawExpires) : null;
+  if (
+    expiresAt != null &&
+    Number.isFinite(expiresAt) &&
+    Date.now() + 5_000 >= expiresAt
+  ) {
+    return null;
+  }
+  return storedToken;
+}
+
+/**
+ * Ensures initial dev-token bootstrap has completed (if no valid token is cached yet)
+ * and resolves with the current valid JWT or `null`.
+ */
+export async function ensureAuthToken(): Promise<string | null> {
+  const existing = getValidAuthToken();
+  if (existing) {
+    return existing;
+  }
+  if (inFlightDevTokenPromise) {
+    await inFlightDevTokenPromise.catch(() => null);
+  } else if (!autoBootstrapAttempted) {
+    autoBootstrapAttempted = true;
+    await requestDevToken().catch(() => null);
+  }
+  return getValidAuthToken();
 }
 
 /**
@@ -351,12 +393,7 @@ export async function apiFetch<T = unknown>(
     pathname === "/healthz" || pathname === "/api/auth/dev-token";
 
   if (!skipAuth && !isWhitelisted) {
-    if (inFlightDevTokenPromise) {
-      await inFlightDevTokenPromise.catch(() => null);
-    } else if (!isTokencurrentlyValid(currentAuthState) && !autoBootstrapAttempted) {
-      autoBootstrapAttempted = true;
-      await requestDevToken().catch(() => null);
-    }
+    await ensureAuthToken();
   }
 
   const state = getAuthState();

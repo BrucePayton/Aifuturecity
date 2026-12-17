@@ -81,6 +81,7 @@ export function Workspace() {
   const [memoryLedger, setMemoryLedger] = useState<MemoryLedgerPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [nodesError, setNodesError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [wsConnected, setWsConnected] = useState<boolean>(() => wsHub.isConnected());
 
@@ -119,10 +120,16 @@ export function Workspace() {
 
   const loadNodes = useCallback(async () => {
     try {
+      setNodesError(null);
       const list = await fetchExecutionNodes({ tenantId });
       setNodes(list);
-    } catch {
-      // Node list errors should not block main workspace view; main error banner handles gateway failures
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : '无法加载在线宿主机节点列表 (/api/nodes)';
+      setNodesError(msg);
+      toast.error(`获取执行节点列表失败: ${msg}`);
     }
   }, [tenantId]);
 
@@ -661,6 +668,31 @@ export function Workspace() {
             >
               关闭
             </button>
+          </div>
+        )}
+
+        {nodesError && (
+          <div className="bg-amber-500/15 border border-amber-500/35 rounded-xl px-3.5 py-2 text-xs text-amber-200 flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2">
+              <AlertTriangle size={14} className="text-amber-400 flex-shrink-0" />
+              在线宿主机节点列表 (/api/nodes) 拉取失败：{nodesError}
+            </span>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => void loadNodes()}
+                className="px-2.5 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 border border-amber-500/30"
+              >
+                重试
+              </button>
+              <button
+                type="button"
+                onClick={() => setNodesError(null)}
+                className="text-amber-300 hover:text-white"
+              >
+                关闭
+              </button>
+            </div>
           </div>
         )}
 
