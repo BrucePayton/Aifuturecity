@@ -22,6 +22,8 @@ export type WsHubEventName =
   | "node.updated"
   | "orchestration.updated"
   | "orchestration.wakeup"
+  | "orchestration.rework_triggered"
+  | "orchestration.preempted"
   | "task.created"
   | "task.updated"
   | "task.claimed"

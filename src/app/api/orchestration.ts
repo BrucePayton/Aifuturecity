@@ -1,5 +1,8 @@
 import { apiFetch } from './client';
 import { wsHub } from './ws-hub';
+import type { MountedAssetIds } from './assets';
+
+export type { MountedAssetIds };
 
 export type AgentDialectId =
   | 'openclaw'
@@ -9,20 +12,59 @@ export type AgentDialectId =
   | 'deepseek-harness';
 
 export type AgentEffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
+export type DispatchPriority = 'idle' | 'normal' | 'urgent';
 export type WorktreeIsolationMode = 'current' | 'new-child' | 'new-top-level';
 export type HostPlacementTarget = 'local' | 'paired-server' | 'ephemeral-vm';
 export type WorktreeLeaseStatus = 'active' | 'merged_cleaned' | 'abandoned_cleaned';
 
-// --- P0 Node Bridge & Execution Node Contracts (`@aifc/protocol/node-bridge`) ---
+// --- P0 & P1 Node Bridge & Execution Node Contracts (`@aifc/protocol/node-bridge`) ---
 
-export type NodeHostType = 'orca' | 'openclaw' | 'local-cli' | 'cloud-runner';
+export type NodeHostType =
+  | 'aifc-node'
+  | 'openclaw'
+  | 'local-cli'
+  | 'cloud-runner';
+
 export type SandboxBackend =
   | 'seatbelt'
   | 'docker'
   | 'ephemeral-vm'
   | 'process-guarded';
+
 export type NodeActiveStatus = 'idle' | 'busy' | 'draining';
 export type NodeStatus = NodeActiveStatus | 'offline';
+
+export type NodeAvailability =
+  | 'idle_ready'
+  | 'user_active_busy'
+  | 'slot_full'
+  | 'outside_window'
+  | 'draining'
+  | 'offline';
+
+export const NODE_AVAILABILITIES: readonly NodeAvailability[] = [
+  'idle_ready',
+  'user_active_busy',
+  'slot_full',
+  'outside_window',
+  'draining',
+  'offline',
+] as const;
+
+export interface NodeIdleTelemetry {
+  /** OS HID (keyboard/mouse/trackpad) idle duration in seconds. */
+  hidIdleSec: number;
+  /** 1-minute system load average. */
+  cpuLoad1m: number;
+  /** Free/available system memory percentage (0-100). */
+  memoryFreePct: number;
+  /** Whether a human user is currently active at the workstation. */
+  userActive: boolean;
+  /** Whether current local time falls within the node's allowed background execution window. */
+  inAllowedWindow: boolean;
+  /** Cumulative count of background tasks yielded/preempted due to user return. */
+  preemptCount?: number;
+}
 
 export interface NodeCapabilities {
   dialects: AgentDialectId[];
@@ -37,6 +79,8 @@ export interface NodeSummary {
   hostType: NodeHostType;
   hostname: string;
   status: NodeStatus;
+  availability?: NodeAvailability;
+  telemetry?: NodeIdleTelemetry;
   activeSlots: number;
   maxSlots: number;
   capabilities: NodeCapabilities;
@@ -64,6 +108,28 @@ export interface DispatchLogEventData {
   ts: number;
 }
 
+export interface OrchestrationPreemptedEventData {
+  runId: string;
+  taskId: string;
+  dispatchId: string;
+  nodeId: string;
+  hidIdleSec: number;
+  requeueCount?: number;
+  reason: string;
+}
+
+export interface OrchestrationReworkTriggeredEventData {
+  runId: string;
+  taskId: string;
+  previousDispatchId?: string;
+  reworkCount: number;
+  maxReworkAttempts: number;
+  gateCommand?: string;
+  exitCode?: number;
+  summary?: string;
+  reason: string;
+}
+
 // --- Orchestration Runtime Types ---
 
 export type WorktreeLease = {
@@ -85,6 +151,7 @@ export type TaskSpec = {
   editablePaths: string[];
   requiredEvidence: string[];
   deliverable: string;
+  gateCommand?: string;
 };
 
 export type OrchestrationTaskStatus =
@@ -104,6 +171,9 @@ export type VerificationReceipt = {
   openBlockers: string[];
   summary: string;
   memoryRuleExtracted?: string;
+  merged?: boolean;
+  mergeCommitSha?: string;
+  reworkAttempt?: number;
   verifiedAt: number;
 };
 
@@ -118,6 +188,13 @@ export type OrchestrationTask = {
   status: OrchestrationTaskStatus;
   activeDispatchId?: string;
   receipt?: VerificationReceipt;
+  reworkCount?: number;
+  maxReworkAttempts?: number;
+  autoMerge?: boolean;
+  autoSchedule?: boolean;
+  mountedAssetIds?: MountedAssetIds;
+  requeueCount?: number;
+  priority?: DispatchPriority;
   createdAt: number;
   updatedAt: number;
 };
@@ -127,7 +204,8 @@ export type WorkerDispatchStatus =
   | 'waiting_reply'
   | 'closed'
   | 'exited'
-  | 'lost';
+  | 'lost'
+  | 'preempted';
 
 export type WorkerLivenessState =
   | 'verified_alive'
@@ -146,6 +224,9 @@ export type WorkerDispatch = {
   runtimeMode?: 'real' | 'simulated';
   agentDialect: AgentDialectId;
   effort: AgentEffortLevel;
+  priority?: DispatchPriority;
+  mountedAssetIds?: MountedAssetIds;
+  reworkAttempt?: number;
   worktreeLease: WorktreeLease;
   status: WorkerDispatchStatus;
   liveness: WorkerLivenessState;
@@ -182,18 +263,22 @@ export type OrchestrationMail = {
   createdAt: number;
 };
 
+export type NeedsYouReason =
+  | 'decision_question'
+  | 'policy_gate'
+  | 'worker_exited'
+  | 'liveness_unverifiable'
+  | 'gate_failed'
+  | 'rework_exhausted'
+  | 'merge_conflict';
+
 export type NeedsYouItem = {
   itemId: string;
   runId: string;
   taskId: string;
   dispatchId: string;
   mailId: string;
-  reason:
-    | 'decision_question'
-    | 'policy_gate'
-    | 'worker_exited'
-    | 'liveness_unverifiable'
-    | 'gate_failed';
+  reason: NeedsYouReason;
   title: string;
   question: string;
   options?: string[];
@@ -214,6 +299,12 @@ export type OrchestrationRun = {
   baseBranch: string;
   status: 'active' | 'needs_you' | 'completed' | 'failed';
   runtimeMode?: 'real' | 'simulated';
+  reworkCount?: number;
+  maxReworkAttempts?: number;
+  autoMerge?: boolean;
+  autoSchedule?: boolean;
+  priority?: DispatchPriority;
+  mountedAssetIds?: MountedAssetIds;
   createdAt: number;
   updatedAt: number;
 };
@@ -225,6 +316,43 @@ export type OrchestrationRunSnapshot = {
   mailbox: OrchestrationMail[];
   needsYou: NeedsYouItem[];
 };
+
+export type OrchestrationPlanRequest = {
+  goal: string;
+  repoRoot: string;
+  baseRef?: string;
+  defaultGateCommand?: string;
+  autoRework?: boolean;
+  maxReworkAttempts?: number;
+  autoMerge?: boolean;
+  autoSchedule?: boolean;
+  priority?: DispatchPriority;
+  mountedAssetIds?: MountedAssetIds;
+};
+
+export type OrchestrationPlanResponse = {
+  ok: true;
+  runId: string;
+  plannerSource: 'llm' | 'builtin-lifecycle';
+  plannedTasks: OrchestrationTask[];
+  snapshot: OrchestrationRunSnapshot;
+};
+
+export interface SchedulerTickMatchItem {
+  runId: string;
+  taskId: string;
+  dispatchId: string;
+  nodeId: string;
+  score: number;
+}
+
+export interface SchedulerTickResponse {
+  ok: true;
+  trigger: 'manual' | 'timer' | 'event';
+  evaluatedTasks: number;
+  onlineNodes: number;
+  matched: SchedulerTickMatchItem[];
+}
 
 export type MemoryLedgerPayload = {
   assistantId: string;
@@ -242,10 +370,12 @@ export type MemoryLedgerPayload = {
 export async function fetchExecutionNodes(query?: {
   tenantId?: string;
   status?: NodeStatus;
+  availability?: NodeAvailability;
 }): Promise<NodeSummary[]> {
   const params = new URLSearchParams();
   if (query?.tenantId) params.set('tenantId', query.tenantId);
   if (query?.status) params.set('status', query.status);
+  if (query?.availability) params.set('availability', query.availability);
   const qs = params.toString() ? `?${params.toString()}` : '';
   const data = await apiFetch<ListNodesResponse>(`/api/nodes${qs}`, {
     cache: 'no-store',
@@ -276,10 +406,39 @@ export async function createOrchestrationRun(input: {
   goal: string;
   repository?: string;
   baseBranch?: string;
+  maxReworkAttempts?: number;
+  autoMerge?: boolean;
+  autoSchedule?: boolean;
+  priority?: DispatchPriority;
+  mountedAssetIds?: MountedAssetIds;
 }): Promise<OrchestrationRunSnapshot> {
   return apiFetch<OrchestrationRunSnapshot>('/api/orchestration/runs', {
     method: 'POST',
     body: JSON.stringify(input),
+  });
+}
+
+export async function planOrchestrationRun(
+  runId: string,
+  input: OrchestrationPlanRequest,
+): Promise<OrchestrationPlanResponse> {
+  return apiFetch<OrchestrationPlanResponse>(
+    `/api/orchestration/runs/${encodeURIComponent(runId)}/plan`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export async function triggerSchedulerTick(input?: {
+  runId?: string;
+  includeManualReady?: boolean;
+  excludeNodeIds?: string[];
+}): Promise<SchedulerTickResponse> {
+  return apiFetch<SchedulerTickResponse>('/api/orchestration/scheduler/tick', {
+    method: 'POST',
+    body: JSON.stringify(input ?? {}),
   });
 }
 
@@ -293,6 +452,8 @@ export async function startWorkerDispatch(
     gateCommand?: string;
     agentDialect?: AgentDialectId;
     effort?: AgentEffortLevel;
+    priority?: DispatchPriority;
+    mountedAssetIds?: MountedAssetIds;
     worktreeMode?: WorktreeIsolationMode;
     hostPlacement?: HostPlacementTarget;
     keepOpen?: boolean;
@@ -425,6 +586,38 @@ export function subscribeOrchestrationEvents(
 }
 
 /**
+ * 订阅 Auto-QA 失败自动返修事件 `orchestration.rework_triggered`
+ */
+export function subscribeOrchestrationRework(
+  onRework: (data: OrchestrationReworkTriggeredEventData) => void,
+): () => void {
+  return wsHub.subscribe<OrchestrationReworkTriggeredEventData>(
+    'orchestration.rework_triggered',
+    (payload) => {
+      if (payload && typeof payload.runId === 'string') {
+        onRework(payload);
+      }
+    },
+  );
+}
+
+/**
+ * 订阅节点用户回归抢占让出事件 `orchestration.preempted`
+ */
+export function subscribeOrchestrationPreempted(
+  onPreempted: (data: OrchestrationPreemptedEventData) => void,
+): () => void {
+  return wsHub.subscribe<OrchestrationPreemptedEventData>(
+    'orchestration.preempted',
+    (payload) => {
+      if (payload && typeof payload.nodeId === 'string') {
+        onPreempted(payload);
+      }
+    },
+  );
+}
+
+/**
  * 订阅宿主机实时 `dispatch.log` 流式输出帧
  */
 export function subscribeDispatchLogs(
@@ -438,7 +631,7 @@ export function subscribeDispatchLogs(
 }
 
 /**
- * 订阅宿主机在线状态与槽位实时变更 `node.updated`
+ * 订阅宿主机在线状态、闲忙遥测与槽位实时变更 `node.updated`
  */
 export function subscribeNodeUpdates(
   onNodeUpdated: (node: NodeSummary) => void,

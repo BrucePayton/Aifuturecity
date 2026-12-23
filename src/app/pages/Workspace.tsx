@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import {
   Terminal,
   GitBranch,
+  GitMerge,
   CheckCircle2,
   AlertTriangle,
   Clock,
@@ -21,6 +22,10 @@ import {
   Trash2,
   Server,
   SlidersHorizontal,
+  Sparkles,
+  Puzzle,
+  Zap,
+  X,
 } from 'lucide-react';
 import {
   cleanupWorkerDispatch,
@@ -30,6 +35,7 @@ import {
   fetchMemoryLedger,
   fetchOrchestrationRun,
   fetchOrchestrationRuns,
+  planOrchestrationRun,
   replyToOrchestrationMail,
   retryWorkerDispatch,
   sendOrchestrationMail,
@@ -37,15 +43,26 @@ import {
   subscribeDispatchLogs,
   subscribeNodeUpdates,
   subscribeOrchestrationEvents,
+  subscribeOrchestrationPreempted,
+  subscribeOrchestrationRework,
+  triggerSchedulerTick,
   type AgentDialectId,
   type DispatchLogEventData,
+  type DispatchPriority,
   type HostPlacementTarget,
   type MemoryLedgerPayload,
+  type MountedAssetIds,
   type NodeSummary,
   type OrchestrationMailType,
   type OrchestrationRunSnapshot,
   type WorktreeIsolationMode,
 } from '../api/orchestration';
+import {
+  listMcpAssets,
+  listSkillAssets,
+  type McpAsset,
+  type SkillAsset,
+} from '../api/assets';
 import { wsHub } from '../api/ws-hub';
 import { useAuth } from '../context/AuthContext';
 
@@ -69,6 +86,12 @@ const HOST_TARGETS: HostPlacementTarget[] = [
   'ephemeral-vm',
 ];
 
+const PRIORITY_OPTIONS: Array<{ value: DispatchPriority; label: string }> = [
+  { value: 'idle', label: '优先级: idle (闲时让出)' },
+  { value: 'normal', label: '优先级: normal (常规)' },
+  { value: 'urgent', label: '优先级: urgent (紧急)' },
+];
+
 const MAX_LOG_CHUNKS_PER_DISPATCH = 500;
 
 export function Workspace() {
@@ -78,6 +101,9 @@ export function Workspace() {
 
   const [snapshot, setSnapshot] = useState<OrchestrationRunSnapshot | null>(null);
   const [nodes, setNodes] = useState<NodeSummary[]>([]);
+  const [activeMcpAssets, setActiveMcpAssets] = useState<McpAsset[]>([]);
+  const [activeSkillAssets, setActiveSkillAssets] = useState<SkillAsset[]>([]);
+  const [assetsError, setAssetsError] = useState<string | null>(null);
   const [memoryLedger, setMemoryLedger] = useState<MemoryLedgerPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -89,15 +115,35 @@ export function Workspace() {
   const [selectedNodeId, setSelectedNodeId] = useState<string>('');
   const [selectedDialect, setSelectedDialect] =
     useState<AgentDialectId>('claude-code');
+  const [selectedPriority, setSelectedPriority] =
+    useState<DispatchPriority>('idle');
   const [selectedWorktreeMode, setSelectedWorktreeMode] =
     useState<WorktreeIsolationMode>('new-child');
   const [selectedHost, setSelectedHost] =
     useState<HostPlacementTarget>('local');
+  const [selectedMcpIds, setSelectedMcpIds] = useState<string[]>([]);
+  const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
+  const [showAssetSelector, setShowAssetSelector] = useState<boolean>(false);
   const [showAdvancedDispatch, setShowAdvancedDispatch] = useState<boolean>(true);
   const [dispatchCommand, setDispatchCommand] = useState<string>('');
   const [dispatchRepoRoot, setDispatchRepoRoot] = useState<string>('');
   const [dispatchGateCommand, setDispatchGateCommand] = useState<string>('');
   const [cleaningDispatchId, setCleaningDispatchId] = useState<string | null>(null);
+  const [tickingScheduler, setTickingScheduler] = useState<boolean>(false);
+
+  // Auto-Planner Modal state (`POST /api/orchestration/runs/:runId/plan`)
+  const [showPlanModal, setShowPlanModal] = useState<boolean>(false);
+  const [planning, setPlanning] = useState<boolean>(false);
+  const [planGoal, setPlanGoal] = useState<string>('');
+  const [planRepoRoot, setPlanRepoRoot] = useState<string>('');
+  const [planBaseRef, setPlanBaseRef] = useState<string>('main');
+  const [planGateCommand, setPlanGateCommand] = useState<string>(
+    'pnpm typecheck && pnpm build',
+  );
+  const [planAutoRework, setPlanAutoRework] = useState<boolean>(true);
+  const [planMaxReworkAttempts, setPlanMaxReworkAttempts] = useState<number>(2);
+  const [planAutoMerge, setPlanAutoMerge] = useState<boolean>(true);
+  const [planAutoSchedule, setPlanAutoSchedule] = useState<boolean>(true);
 
   // Mailbox & active dispatch focus
   const [replyTexts, setReplyTexts] = useState<Record<string, string>>({});
@@ -112,7 +158,7 @@ export function Workspace() {
   >({});
   const logScrollRef = useRef<HTMLDivElement | null>(null);
 
-  // Manual receipt form (NO fake pre-filled commitSha!)
+  // Manual receipt form (NO fake pre-filled commitSha)
   const [receiptSha, setReceiptSha] = useState('');
   const [receiptSummary, setReceiptSummary] = useState('');
   const [receiptRule, setReceiptRule] = useState('');
@@ -127,15 +173,33 @@ export function Workspace() {
       const msg =
         err instanceof Error
           ? err.message
-          : '无法加载在线宿主机节点列表 (/api/nodes)';
+          : '无法加载在线执行节点列表 (/api/nodes)';
       setNodesError(msg);
       toast.error(`获取执行节点列表失败: ${msg}`);
     }
   }, [tenantId]);
 
+  const loadActiveAssets = useCallback(async () => {
+    try {
+      setAssetsError(null);
+      const [mcpRes, skillRes] = await Promise.all([
+        listMcpAssets({ status: 'active' }),
+        listSkillAssets({ status: 'active' }),
+      ]);
+      setActiveMcpAssets(mcpRes.items);
+      setActiveSkillAssets(skillRes.items);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : '无法加载企业级活跃 MCP / Skills 资产列表';
+      setAssetsError(msg);
+    }
+  }, []);
+
   /**
    * 仅依赖 `workspaceId`（严禁依赖 `targetDispatchId`），
-   * 彻底修复切换 Worker 时触发 `loadWorkspace` 重建并反复断连重连 WS 的缺陷。
+   * 防止切换 Worker 时重建回调引起重复断连重连 WS。
    */
   const loadWorkspace = useCallback(async () => {
     try {
@@ -177,9 +241,10 @@ export function Workspace() {
   useEffect(() => {
     void loadWorkspace();
     void loadNodes();
-  }, [loadWorkspace, loadNodes]);
+    void loadActiveAssets();
+  }, [loadWorkspace, loadNodes, loadActiveAssets]);
 
-  // 单例 WS Hub 订阅：编排状态更新、宿主机状态更新、实时流式终端日志
+  // 单例 WS Hub 订阅：编排更新、自动返修、零打扰抢占、节点遥测更新、实时流式终端日志
   useEffect(() => {
     const unsubConn = wsHub.onConnectionChange((online) => {
       setWsConnected(online);
@@ -213,6 +278,21 @@ export function Workspace() {
       }
     });
 
+    const unsubRework = subscribeOrchestrationRework((ev) => {
+      const msg = `Auto-QA 自动返修触发: 任务 ${ev.taskId} 进入第 ${ev.reworkCount}/${ev.maxReworkAttempts} 轮返修 (${ev.reason})`;
+      setActionNotice(msg);
+      toast.warning(msg);
+      void loadWorkspace();
+    });
+
+    const unsubPreempt = subscribeOrchestrationPreempted((ev) => {
+      const msg = `节点零打扰抢占让出: ${ev.nodeId} 检测到员工回归活跃 (HID ${ev.hidIdleSec}s)，任务 ${ev.taskId} 已回退重排 (#${ev.requeueCount ?? 1})`;
+      setActionNotice(msg);
+      toast.info(msg);
+      void loadWorkspace();
+      void loadNodes();
+    });
+
     const unsubNode = subscribeNodeUpdates((updatedNode) => {
       setNodes((prev) => {
         const idx = prev.findIndex((n) => n.nodeId === updatedNode.nodeId);
@@ -243,10 +323,12 @@ export function Workspace() {
     return () => {
       unsubConn();
       unsubOrch();
+      unsubRework();
+      unsubPreempt();
       unsubNode();
       unsubLogs();
     };
-  }, [loadWorkspace]);
+  }, [loadWorkspace, loadNodes]);
 
   const activeLogDispatchId =
     targetDispatchId ||
@@ -265,10 +347,111 @@ export function Workspace() {
 
   const selectedNode = nodes.find((n) => n.nodeId === selectedNodeId) ?? null;
 
+  const buildMountedAssetIds = (): MountedAssetIds | undefined => {
+    if (selectedMcpIds.length === 0 && selectedSkillIds.length === 0) {
+      return undefined;
+    }
+    return {
+      mcpIds: selectedMcpIds.length > 0 ? selectedMcpIds : undefined,
+      skillIds: selectedSkillIds.length > 0 ? selectedSkillIds : undefined,
+    };
+  };
+
+  const toggleMcpAsset = (id: string) => {
+    setSelectedMcpIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const toggleSkillAsset = (id: string) => {
+    setSelectedSkillIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const openPlanDialog = () => {
+    if (!snapshot) return;
+    setPlanGoal(snapshot.run.goal || '');
+    setPlanRepoRoot(
+      dispatchRepoRoot.trim() ||
+        selectedNode?.repoRoots?.[0] ||
+        snapshot.run.repository ||
+        '',
+    );
+    setPlanBaseRef(snapshot.run.baseBranch || 'main');
+    setPlanGateCommand(
+      dispatchGateCommand.trim() || 'pnpm typecheck && pnpm build',
+    );
+    setPlanAutoRework((snapshot.run.maxReworkAttempts ?? 2) > 0);
+    setPlanMaxReworkAttempts(snapshot.run.maxReworkAttempts ?? 2);
+    setPlanAutoMerge(snapshot.run.autoMerge ?? true);
+    setPlanAutoSchedule(snapshot.run.autoSchedule ?? true);
+    setShowPlanModal(true);
+  };
+
+  const handlePlanRun = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!snapshot) return;
+    if (!planGoal.trim()) {
+      toast.error('请输入自动拆单目标 (goal)');
+      return;
+    }
+    try {
+      setPlanning(true);
+      setError(null);
+      const res = await planOrchestrationRun(snapshot.run.runId, {
+        goal: planGoal.trim(),
+        repoRoot: planRepoRoot.trim() || snapshot.run.repository,
+        baseRef: planBaseRef.trim() || 'main',
+        defaultGateCommand: planGateCommand.trim() || undefined,
+        autoRework: planAutoRework,
+        maxReworkAttempts: planAutoRework ? planMaxReworkAttempts : 0,
+        autoMerge: planAutoMerge,
+        autoSchedule: planAutoSchedule,
+        priority: selectedPriority,
+        mountedAssetIds: buildMountedAssetIds(),
+      });
+      setSnapshot(res.snapshot);
+      setShowPlanModal(false);
+      const msg = `一键自动拆单完成 (${res.plannerSource})：已生成 ${res.plannedTasks.length} 个多阶段 DAG 任务${planAutoSchedule ? ' 并启用闲时自动调度' : ''}`;
+      setActionNotice(msg);
+      toast.success(msg);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '自动拆单规划失败';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setPlanning(false);
+    }
+  };
+
+  const handleManualSchedulerTick = async () => {
+    if (!snapshot) return;
+    try {
+      setTickingScheduler(true);
+      setError(null);
+      const res = await triggerSchedulerTick({ runId: snapshot.run.runId });
+      const msg =
+        res.matched.length > 0
+          ? `闲时调度撮合成功：本批次已自动派发 ${res.matched.length} 个就绪任务`
+          : `闲时调度已扫描：评估 ${res.evaluatedTasks} 个任务，在线节点 ${res.onlineNodes} 台，暂无新增匹配`;
+      setActionNotice(msg);
+      toast.success(msg);
+      await loadWorkspace();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '触发闲时调度失败';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setTickingScheduler(false);
+    }
+  };
+
   const handleStartTask = async (taskId: string) => {
     if (!snapshot) return;
     try {
       setError(null);
+      const mountedAssetIds = buildMountedAssetIds();
       const res = await startWorkerDispatch(snapshot.run.runId, {
         taskId,
         nodeId: selectedNodeId || undefined,
@@ -279,15 +462,22 @@ export function Workspace() {
           undefined,
         gateCommand: dispatchGateCommand.trim() || undefined,
         agentDialect: selectedDialect,
+        priority: selectedPriority,
+        mountedAssetIds,
         worktreeMode: selectedWorktreeMode,
         hostPlacement: selectedHost,
       });
       setSnapshot(res.snapshot);
       setTargetDispatchId(res.dispatch.dispatchId);
       const nodeDesc = res.dispatch.nodeId
-        ? `宿主机 ${res.dispatch.nodeId}`
+        ? `节点 ${res.dispatch.nodeId}`
         : res.dispatch.worktreeLease.hostLabel;
-      const msg = `已分配 ${res.dispatch.worktreeLease.mode} 沙箱 (${res.dispatch.worktreeLease.branchName}) → ${nodeDesc} 并拉起 ${res.dispatch.agentDialect}`;
+      const mountedCount =
+        (mountedAssetIds?.mcpIds?.length ?? 0) +
+        (mountedAssetIds?.skillIds?.length ?? 0);
+      const assetNote =
+        mountedCount > 0 ? ` · 零残留挂载 ${mountedCount} 项企业资产` : '';
+      const msg = `已分配 ${res.dispatch.worktreeLease.mode} 沙箱 (${res.dispatch.worktreeLease.branchName}) → ${nodeDesc} [${selectedPriority}] 并拉起 ${res.dispatch.agentDialect}${assetNote}`;
       setActionNotice(msg);
       toast.success(msg);
     } catch (err) {
@@ -304,8 +494,8 @@ export function Workspace() {
       const res = await cleanupWorkerDispatch(dispatchId, true);
       setSnapshot(res.snapshot);
       const msg = res.cleaned
-        ? `已物理清理 Dispatch ${dispatchId} 的 Worktree 租约`
-        : `Dispatch ${dispatchId} 租约已标记回收（宿主机离线或无需清理）`;
+        ? `已物理清理 Dispatch ${dispatchId} 的 Worktree 与 .aifc-runtime 临时挂载目录`
+        : `Dispatch ${dispatchId} 租约已标记回收（执行节点离线或无需清理）`;
       setActionNotice(msg);
       toast.success(msg);
     } catch (err) {
@@ -389,8 +579,8 @@ export function Workspace() {
       setMemoryLedger(mem);
       setActionNotice(
         receiptGatePass
-          ? '门禁自证通过：Worktree 已合入清零，下游 DAG 已解锁，经验已蒸馏写入 MEMORY.md'
-          : '门禁未通过：已严禁标记 settled 并自动升级至 Needs You 阻塞队列',
+          ? '门禁自证通过：已自动结项（若开启 Auto-Merge 则自动合并清零），下游 DAG 已解锁'
+          : '门禁未通过：已触发 Auto-QA 自动返修闭环（或达上限转入 Needs You 阻塞队列）',
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : '提交结项回执失败';
@@ -480,6 +670,7 @@ export function Workspace() {
   ).length;
   const onlineNodes = nodes.filter((n) => n.status !== 'offline');
   const taskById = new Map(snapshot.tasks.map((t) => [t.taskId, t]));
+  const totalSelectedAssets = selectedMcpIds.length + selectedSkillIds.length;
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -498,11 +689,21 @@ export function Workspace() {
               <Terminal size={17} className="text-cyan-400" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-white font-medium flex items-center gap-2.5 flex-wrap">
+              <h3 className="text-white font-medium flex items-center gap-2 flex-wrap">
                 <span className="truncate">{snapshot.run.title}</span>
                 <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/25 font-mono">
                   {snapshot.run.runId}
                 </span>
+                {snapshot.run.autoMerge && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
+                    <GitMerge size={10} /> Auto-Merge
+                  </span>
+                )}
+                {snapshot.run.autoSchedule && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 flex items-center gap-1">
+                    <Zap size={10} /> Auto-Schedule
+                  </span>
+                )}
                 {snapshot.run.runtimeMode && (
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/30 font-mono">
                     mode: {snapshot.run.runtimeMode}
@@ -528,7 +729,7 @@ export function Workspace() {
                 >
                   <Radio size={11} />
                   {wsConnected
-                    ? 'WS Hub 单连接已就绪（实时流式日志 + 零轮询唤醒）'
+                    ? 'WS Hub 已就绪（流式日志 + 自动返修 + 闲时抢占实时订阅）'
                     : 'WS Hub 自动重连中...'}
                 </span>
               </div>
@@ -536,6 +737,29 @@ export function Workspace() {
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
+            {/* Auto-Plan DAG Button (`POST /api/orchestration/runs/:runId/plan`) */}
+            <button
+              type="button"
+              onClick={openPlanDialog}
+              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-violet-500/20 to-cyan-500/20 hover:from-violet-500/30 hover:to-cyan-500/30 text-cyan-200 border border-cyan-500/35 text-xs font-medium flex items-center gap-1.5"
+              title="一键自动拆单生成多阶段 DAG 并配置 Auto-QA 返修与 Auto-Merge"
+            >
+              <Sparkles size={13} className="text-violet-300" />
+              一键自动拆单 (Planner)
+            </button>
+
+            {/* Trigger Idle Scheduler Tick */}
+            <button
+              type="button"
+              disabled={tickingScheduler}
+              onClick={() => void handleManualSchedulerTick()}
+              className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs flex items-center gap-1 disabled:opacity-50"
+              title="立即触发闲时调度器撮合派发本批次就绪任务"
+            >
+              <Zap size={12} />
+              {tickingScheduler ? '撮合中...' : '闲时调度'}
+            </button>
+
             {/* Online Host Node Selector (`GET /api/nodes`) */}
             <div className="flex items-center gap-1.5 bg-slate-900 border border-cyan-500/30 rounded-xl px-2.5 py-1.5">
               <Server size={13} className="text-cyan-400 flex-shrink-0" />
@@ -543,10 +767,10 @@ export function Workspace() {
                 value={selectedNodeId}
                 onChange={(e) => setSelectedNodeId(e.target.value)}
                 className="bg-transparent text-xs text-slate-100 outline-none max-w-[230px]"
-                title="选择在线宿主机节点 (/api/nodes)"
+                title="选择 AIFutureCity 多终端执行节点 (/api/nodes)"
               >
                 <option value="" className="bg-slate-900">
-                  执行节点: 自动路由 ({onlineNodes.length} 在线)
+                  节点: 智能路由 ({onlineNodes.length} 在线)
                 </option>
                 {nodes.map((node) => (
                   <option
@@ -555,12 +779,44 @@ export function Workspace() {
                     disabled={node.status === 'offline'}
                     className="bg-slate-900"
                   >
-                    {node.nodeId} ({node.hostType} · {node.status} ·{' '}
-                    {node.activeSlots}/{node.maxSlots})
+                    {node.nodeId} ({node.hostType} ·{' '}
+                    {node.availability ?? node.status} · {node.activeSlots}/
+                    {node.maxSlots})
                   </option>
                 ))}
               </select>
             </div>
+
+            {/* Dispatch Priority Selector (`idle` / `normal` / `urgent`) */}
+            <select
+              value={selectedPriority}
+              onChange={(e) =>
+                setSelectedPriority(e.target.value as DispatchPriority)
+              }
+              className="bg-slate-900 border border-amber-500/30 rounded-xl px-2.5 py-1.5 text-xs text-amber-200"
+              title="任务调度优先级 (idle 任务在员工回归办公时自动零打扰让出重排)"
+            >
+              {PRIORITY_OPTIONS.map((p) => (
+                <option key={p.value} value={p.value} className="bg-slate-900">
+                  {p.label}
+                </option>
+              ))}
+            </select>
+
+            {/* Ephemeral MCP / Skills Mount Selector Toggle */}
+            <button
+              type="button"
+              onClick={() => setShowAssetSelector((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-xl border text-xs flex items-center gap-1.5 ${
+                showAssetSelector || totalSelectedAssets > 0
+                  ? 'bg-violet-500/20 text-violet-200 border-violet-500/40'
+                  : 'bg-slate-900 text-slate-300 border-slate-700/50'
+              }`}
+              title="按单动态挂载企业级 MCP / Skills 至 <worktree>/.aifc-runtime/"
+            >
+              <Puzzle size={13} className="text-violet-300" />
+              挂载资产 ({totalSelectedAssets})
+            </button>
 
             <select
               value={selectedDialect}
@@ -621,6 +877,7 @@ export function Workspace() {
               onClick={() => {
                 void loadWorkspace();
                 void loadNodes();
+                void loadActiveAssets();
               }}
               className="p-2 rounded-xl bg-slate-800/60 text-slate-300 hover:text-white border border-slate-700/40"
               title="同步最新状态"
@@ -629,6 +886,150 @@ export function Workspace() {
             </button>
           </div>
         </div>
+
+        {/* Dynamic Per-Dispatch MCP / Skills Multi-Selector Panel */}
+        {showAssetSelector && (
+          <div className="rounded-xl border border-violet-500/30 bg-slate-950/90 p-3.5 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-violet-200 font-medium">
+                <Puzzle size={13} className="text-violet-400" />
+                按单动态挂载企业级 MCP &amp; Skills（仅注入{' '}
+                <code className="font-mono text-cyan-300">
+                  &lt;worktreePath&gt;/.aifc-runtime/
+                </code>
+                ，任务结束清理 Worktree 时物理销毁零残留）
+              </div>
+              <div className="flex items-center gap-2">
+                {totalSelectedAssets > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMcpIds([]);
+                      setSelectedSkillIds([]);
+                    }}
+                    className="text-[11px] text-slate-400 hover:text-white"
+                  >
+                    清空已选 ({totalSelectedAssets})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void loadActiveAssets()}
+                  className="text-[11px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1"
+                >
+                  <RefreshCw size={11} /> 刷新资产
+                </button>
+              </div>
+            </div>
+
+            {assetsError && (
+              <div className="text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-1.5 flex items-center justify-between">
+                <span>加载活跃企业资产失败：{assetsError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadActiveAssets()}
+                  className="underline text-red-200"
+                >
+                  重试
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {/* Active MCP Servers Multi-Select */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] text-slate-400 flex items-center justify-between">
+                  <span>
+                    活跃 MCP 工具资产 (`/api/assets/mcp?status=active` ·{' '}
+                    {activeMcpAssets.length})
+                  </span>
+                  <span className="font-mono text-violet-300">
+                    已选 {selectedMcpIds.length}
+                  </span>
+                </div>
+                {activeMcpAssets.length === 0 ? (
+                  <div className="text-[11px] text-slate-500 bg-slate-900/60 rounded-lg px-3 py-2 border border-slate-800">
+                    暂无活跃 MCP 资产（可前往「开放生态」资产中心发布）
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                    {activeMcpAssets.map((mcp) => {
+                      const checked = selectedMcpIds.includes(mcp.id);
+                      return (
+                        <button
+                          key={mcp.id}
+                          type="button"
+                          onClick={() => toggleMcpAsset(mcp.id)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono flex items-center gap-1.5 transition-colors ${
+                            checked
+                              ? 'bg-violet-500/25 text-violet-100 border-violet-400/50'
+                              : 'bg-slate-900/70 text-slate-300 border-slate-800 hover:border-slate-700'
+                          }`}
+                          title={`${mcp.description || mcp.name} (${mcp.transport})`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            readOnly
+                            className="pointer-events-none"
+                          />
+                          <Server size={11} className="text-violet-400" />
+                          {mcp.namespace}/{mcp.name}@{mcp.version}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Active Skill Assets Multi-Select */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] text-slate-400 flex items-center justify-between">
+                  <span>
+                    活跃 Skills 技能资产 (`/api/assets/skills?status=active` ·{' '}
+                    {activeSkillAssets.length})
+                  </span>
+                  <span className="font-mono text-cyan-300">
+                    已选 {selectedSkillIds.length}
+                  </span>
+                </div>
+                {activeSkillAssets.length === 0 ? (
+                  <div className="text-[11px] text-slate-500 bg-slate-900/60 rounded-lg px-3 py-2 border border-slate-800">
+                    暂无活跃 Skill 资产（可前往「开放生态」资产中心发布）
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                    {activeSkillAssets.map((skill) => {
+                      const checked = selectedSkillIds.includes(skill.id);
+                      return (
+                        <button
+                          key={skill.id}
+                          type="button"
+                          onClick={() => toggleSkillAsset(skill.id)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono flex items-center gap-1.5 transition-colors ${
+                            checked
+                              ? 'bg-cyan-500/25 text-cyan-100 border-cyan-400/50'
+                              : 'bg-slate-900/70 text-slate-300 border-slate-800 hover:border-slate-700'
+                          }`}
+                          title={skill.description || skill.name}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            readOnly
+                            className="pointer-events-none"
+                          />
+                          <BookOpen size={11} className="text-cyan-400" />
+                          {skill.namespace}/{skill.name}@{skill.version}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Optional Dispatch Execution Parameters (`repoRoot`, `command`, `gateCommand`) */}
         {showAdvancedDispatch && (
@@ -675,7 +1076,7 @@ export function Workspace() {
           <div className="bg-amber-500/15 border border-amber-500/35 rounded-xl px-3.5 py-2 text-xs text-amber-200 flex items-center justify-between gap-3">
             <span className="flex items-center gap-2">
               <AlertTriangle size={14} className="text-amber-400 flex-shrink-0" />
-              在线宿主机节点列表 (/api/nodes) 拉取失败：{nodesError}
+              在线执行节点列表 (/api/nodes) 拉取失败：{nodesError}
             </span>
             <div className="flex items-center gap-2 flex-shrink-0">
               <button
@@ -709,10 +1110,20 @@ export function Workspace() {
         )}
 
         {/* Task DAG Chain */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto">
           {snapshot.tasks.map((task, idx) => {
             const canSpawn =
               task.status === 'ready' || task.status === 'failed';
+            const reworkCount = task.reworkCount ?? 0;
+            const maxRework =
+              task.maxReworkAttempts ?? snapshot.run.maxReworkAttempts ?? 2;
+            const isAutoMerge = Boolean(
+              task.autoMerge ?? snapshot.run.autoMerge,
+            );
+            const mountedTaskAssetCount =
+              (task.mountedAssetIds?.mcpIds?.length ?? 0) +
+              (task.mountedAssetIds?.skillIds?.length ?? 0);
+
             return (
               <div
                 key={task.taskId}
@@ -728,24 +1139,70 @@ export function Workspace() {
                           : 'bg-slate-900/60 border-slate-800'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-1.5 flex-wrap">
                   <span className="font-mono text-[10px] text-slate-400">
                     DAG #{idx + 1} · {task.taskId}
                   </span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-950/60 text-slate-200 border border-slate-700/40">
-                    {task.status.toUpperCase()}
-                  </span>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {/* Rework Progress Badge (`Rework X/Y`) */}
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono border ${
+                        reworkCount > 0
+                          ? 'bg-amber-500/20 text-amber-200 border-amber-500/40'
+                          : 'bg-slate-900 text-slate-400 border-slate-700/60'
+                      }`}
+                      title="Auto-QA 自动质检返修进度 (reworkCount / maxReworkAttempts)"
+                    >
+                      Rework {reworkCount}/{maxRework}
+                    </span>
+                    {isAutoMerge && (
+                      <span
+                        className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-0.5"
+                        title="门禁通过后自动调用 worktree.merge 并清理工作树"
+                      >
+                        <GitMerge size={9} />
+                        {task.receipt?.merged ? 'Merged' : 'Auto-Merge'}
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-950/60 text-slate-200 border border-slate-700/40">
+                      {task.status.toUpperCase()}
+                    </span>
+                  </div>
                 </div>
+
                 <div
                   className="text-white font-medium truncate"
                   title={task.title}
                 >
                   {task.title}
                 </div>
-                <div className="text-[11px] text-slate-400 truncate">
-                  门禁: {task.spec.requiredEvidence.join(' · ')}
+
+                <div className="text-[11px] text-slate-400 truncate flex items-center justify-between gap-2">
+                  <span className="truncate">
+                    门禁:{' '}
+                    {task.spec.gateCommand ||
+                      task.spec.requiredEvidence.join(' · ')}
+                  </span>
+                  <div className="flex items-center gap-1 flex-shrink-0">
+                    {task.priority && (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                        {task.priority}
+                      </span>
+                    )}
+                    {(task.requeueCount ?? 0) > 0 && (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
+                        重排#{task.requeueCount}
+                      </span>
+                    )}
+                    {mountedTaskAssetCount > 0 && (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300">
+                        资产×{mountedTaskAssetCount}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center justify-between pt-1 gap-2">
+
+                <div className="flex items-center justify-between pt-1 gap-2 flex-wrap">
                   <span className="text-[10px] text-slate-500 truncate">
                     依赖:{' '}
                     {task.dependsOn.length
@@ -760,15 +1217,26 @@ export function Workspace() {
                       <Play size={10} /> 派发沙箱 Worker
                     </button>
                   )}
-                  {task.receipt?.commitSha && (
-                    <span
-                      className="font-mono text-[10px] text-emerald-400 flex items-center gap-1 flex-shrink-0"
-                      title={`真实回执 Commit SHA: ${task.receipt.commitSha}`}
-                    >
-                      <CheckCircle2 size={11} /> SHA{' '}
-                      {task.receipt.commitSha.slice(0, 12)}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {task.receipt?.commitSha && (
+                      <span
+                        className="font-mono text-[10px] text-emerald-400 flex items-center gap-1"
+                        title={`任务分支回执 Commit SHA: ${task.receipt.commitSha}`}
+                      >
+                        <CheckCircle2 size={11} /> SHA{' '}
+                        {task.receipt.commitSha.slice(0, 10)}
+                      </span>
+                    )}
+                    {task.receipt?.mergeCommitSha && (
+                      <span
+                        className="font-mono text-[10px] text-cyan-300 bg-cyan-500/10 border border-cyan-500/25 px-1.5 py-0.5 rounded flex items-center gap-1"
+                        title={`自动合并至基线分支 Commit SHA: ${task.receipt.mergeCommitSha}`}
+                      >
+                        <GitMerge size={10} /> Merge{' '}
+                        {task.receipt.mergeCommitSha.slice(0, 10)}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -780,8 +1248,7 @@ export function Workspace() {
             个契约节点已通过门禁自证
           </span>
           <span>
-            不变量保护：门禁失败禁止标记 settled · 24h Mail Hold 拒绝 status
-            噪音 · 失联 lost 禁止盲目重放
+            无人化闭环保护：Auto-QA 失败自动返修 · 通过自动 Merge 清零 · 员工回归零打扰让出重排
           </span>
         </div>
       </div>
@@ -799,10 +1266,13 @@ export function Workspace() {
                     key={ny.itemId}
                     className="rounded-2xl bg-amber-500/10 border border-amber-500/35 p-4 space-y-3"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-xs font-medium text-amber-300 flex items-center gap-1.5">
-                        <Lock size={13} /> Needs You 决策门禁 ({ny.reason}) ·
-                        24h Mail Hold 锁定中
+                        <Lock size={13} /> Needs You 决策门禁 ({ny.reason})
+                        {ny.reason === 'rework_exhausted' &&
+                          ' · Auto-QA 返修已达上限'}
+                        {ny.reason === 'merge_conflict' &&
+                          ' · 自动合并冲突 (保留现场 Worktree)'}
                       </span>
                       <span className="text-[11px] font-mono text-amber-400/80">
                         {ny.dispatchId}
@@ -811,7 +1281,7 @@ export function Workspace() {
                     <div className="text-sm text-white font-medium">
                       {ny.title}
                     </div>
-                    <p className="text-xs text-slate-200 leading-relaxed">
+                    <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">
                       {ny.question}
                     </p>
 
@@ -1019,6 +1489,13 @@ export function Workspace() {
                   const realReceipt = relatedTask?.receipt;
                   const dispatchChunkCount =
                     logsByDispatch[d.dispatchId]?.length ?? 0;
+                  const taskMaxRework =
+                    relatedTask?.maxReworkAttempts ??
+                    snapshot.run.maxReworkAttempts ??
+                    2;
+                  const taskReworkCount = relatedTask?.reworkCount ?? 0;
+                  const mountedMcpList = d.mountedAssetIds?.mcpIds ?? [];
+                  const mountedSkillList = d.mountedAssetIds?.skillIds ?? [];
 
                   return (
                     <div
@@ -1026,7 +1503,7 @@ export function Workspace() {
                       className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-2.5 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-white font-medium flex items-center gap-1.5">
+                        <span className="text-white font-medium flex items-center gap-1.5 flex-wrap">
                           <Cpu size={13} className="text-cyan-400" />
                           {d.dispatchId} · {d.agentDialect}
                           {d.nodeId && (
@@ -1034,8 +1511,21 @@ export function Workspace() {
                               @{d.nodeId}
                             </span>
                           )}
+                          {d.priority && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-200 font-mono">
+                              {d.priority}
+                            </span>
+                          )}
+                          {(typeof d.reworkAttempt === 'number' &&
+                            d.reworkAttempt > 0) ||
+                          taskReworkCount > 0 ? (
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/35 font-mono">
+                              Rework {d.reworkAttempt ?? taskReworkCount}/
+                              {taskMaxRework}
+                            </span>
+                          ) : null}
                         </span>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <button
                             type="button"
                             onClick={() => {
@@ -1053,7 +1543,7 @@ export function Workspace() {
                               void handleCleanupWorktree(d.dispatchId)
                             }
                             className="px-2 py-0.5 rounded bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 text-[10px] flex items-center gap-1 disabled:opacity-50"
-                            title="触发宿主机物理清理 Worktree (POST /api/orchestration/dispatches/:id/cleanup)"
+                            title="触发执行节点物理清理 Worktree (POST /api/orchestration/dispatches/:id/cleanup)"
                           >
                             <Trash2 size={10} />
                             {cleaningDispatchId === d.dispatchId
@@ -1066,9 +1556,11 @@ export function Workspace() {
                                 ? 'bg-emerald-500/15 text-emerald-300'
                                 : d.status === 'waiting_reply'
                                   ? 'bg-amber-500/15 text-amber-300'
-                                  : d.status === 'lost'
-                                    ? 'bg-red-500/20 text-red-300'
-                                    : 'bg-slate-800 text-slate-400'
+                                  : d.status === 'preempted'
+                                    ? 'bg-sky-500/20 text-sky-200'
+                                    : d.status === 'lost'
+                                      ? 'bg-red-500/20 text-red-300'
+                                      : 'bg-slate-800 text-slate-400'
                             }`}
                           >
                             {d.status} · {d.liveness}
@@ -1077,6 +1569,13 @@ export function Workspace() {
                       </div>
 
                       <div className="bg-slate-950/70 rounded-xl p-2.5 space-y-1 font-mono text-[11px] text-slate-300 border border-slate-800/80">
+                        <div>
+                          任务:{' '}
+                          <span className="text-slate-100">
+                            {relatedTask?.title || d.taskId}
+                          </span>{' '}
+                          ({d.taskId})
+                        </div>
                         <div>
                           分支:{' '}
                           <span className="text-cyan-300">
@@ -1103,19 +1602,54 @@ export function Workspace() {
                           {d.followUpCount > 0 &&
                             ` · 原址复活 #${d.followUpCount}`}
                         </div>
+                        {(mountedMcpList.length > 0 ||
+                          mountedSkillList.length > 0) && (
+                          <div className="pt-1 text-violet-300 flex items-center gap-1.5 flex-wrap">
+                            <Puzzle size={11} />
+                            <span>.aifc-runtime 动态挂载:</span>
+                            {mountedMcpList.map((id) => (
+                              <span
+                                key={id}
+                                className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-[10px]"
+                              >
+                                MCP:{id}
+                              </span>
+                            ))}
+                            {mountedSkillList.map((id) => (
+                              <span
+                                key={id}
+                                className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-200 text-[10px]"
+                              >
+                                Skill:{id}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
-                      {/* Real VerificationReceipt from Gateway / Host Node */}
+                      {/* Real VerificationReceipt from Gateway / Execution Node */}
                       {realReceipt && (
                         <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5 space-y-1 text-[11px]">
-                          <div className="flex items-center justify-between text-emerald-300 font-medium">
+                          <div className="flex items-center justify-between text-emerald-300 font-medium flex-wrap gap-2">
                             <span className="flex items-center gap-1">
                               <CheckCircle2 size={12} />
                               真实门禁回执 (VerificationReceipt)
+                              {typeof realReceipt.reworkAttempt === 'number' &&
+                                realReceipt.reworkAttempt > 0 && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 font-mono">
+                                    返修第 {realReceipt.reworkAttempt} 轮通过
+                                  </span>
+                                )}
                             </span>
-                            <span className="font-mono">
-                              SHA: {realReceipt.commitSha}
-                            </span>
+                            <div className="flex items-center gap-2 font-mono">
+                              <span>SHA: {realReceipt.commitSha}</span>
+                              {realReceipt.mergeCommitSha && (
+                                <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-500/30 flex items-center gap-1">
+                                  <GitMerge size={10} />
+                                  Merge SHA: {realReceipt.mergeCommitSha}
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <div className="text-slate-200">
                             {realReceipt.summary}
@@ -1134,11 +1668,11 @@ export function Workspace() {
                         </div>
                       )}
 
-                      {/* Manual Settlement Controls (Empty SHA input placeholder, no fake SHA) */}
+                      {/* Manual Settlement Controls */}
                       {d.status === 'working' && (
                         <div className="pt-2 border-t border-slate-800/80 space-y-2">
                           <div className="text-[11px] text-slate-300 font-medium">
-                            人工提交 VerificationReceipt 自证回执 (或等待宿主机自动回传)
+                            人工提交 VerificationReceipt 自证回执 (或等待执行节点自动回传)
                           </div>
                           <div className="flex gap-2">
                             <input
@@ -1171,7 +1705,7 @@ export function Workspace() {
                                   setReceiptGatePass(e.target.checked)
                                 }
                               />
-                              门禁通过 (取消勾选可验证门禁失败拦截)
+                              门禁通过 (取消勾选可触发 Auto-QA 自动返修闭环)
                             </label>
                             <button
                               onClick={() =>
@@ -1311,7 +1845,7 @@ export function Workspace() {
                 <div className="text-slate-500">
                   {activeLogDispatchId
                     ? `等待 ${activeLogDispatchId} 的实时 stdout/stderr 流式事件...`
-                    : '派发任务至在线宿主机节点后，此处将实时流式输出终端日志。'}
+                    : '派发任务至在线执行节点后，此处将实时流式输出终端日志。'}
                 </div>
               ) : (
                 activeLogs.map((entry) => (
@@ -1334,6 +1868,157 @@ export function Workspace() {
           </div>
         </div>
       </div>
+
+      {/* Auto-Plan Modal (`POST /api/orchestration/runs/:runId/plan`) */}
+      {showPlanModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowPlanModal(false)}
+        >
+          <div
+            className="bg-[#0a1020] border border-cyan-500/35 rounded-2xl w-full max-w-xl p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-white font-medium text-sm">
+                <Sparkles size={16} className="text-cyan-400" />
+                一键自动拆单 (Planner · `POST /api/orchestration/runs/
+                {snapshot.run.runId}/plan`)
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPlanModal(false)}
+                className="text-slate-500 hover:text-white"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handlePlanRun(e)} className="space-y-3.5 text-xs">
+              <div>
+                <label className="text-slate-400 mb-1 block">
+                  自然语言研发目标 (`goal`) *
+                </label>
+                <textarea
+                  value={planGoal}
+                  onChange={(e) => setPlanGoal(e.target.value)}
+                  rows={3}
+                  placeholder="例如：为订单模块补充导出 CSV 接口并通过类型检查与单测门禁"
+                  className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-cyan-500/50"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-slate-400 mb-1 block">
+                    目标仓库路径 (`repoRoot`) *
+                  </label>
+                  <input
+                    value={planRepoRoot}
+                    onChange={(e) => setPlanRepoRoot(e.target.value)}
+                    placeholder="/abs/path/to/repository"
+                    className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-cyan-500/50"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 mb-1 block">
+                    基线分支 (`baseRef`)
+                  </label>
+                  <input
+                    value={planBaseRef}
+                    onChange={(e) => setPlanBaseRef(e.target.value)}
+                    placeholder="main"
+                    className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-cyan-500/50"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-slate-400 mb-1 block">
+                  默认准出门禁命令 (`defaultGateCommand`)
+                </label>
+                <input
+                  value={planGateCommand}
+                  onChange={(e) => setPlanGateCommand(e.target.value)}
+                  placeholder="pnpm typecheck && pnpm build"
+                  className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-cyan-500/50"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950/70 border border-slate-800/80 rounded-xl p-3.5">
+                <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={planAutoRework}
+                    onChange={(e) => setPlanAutoRework(e.target.checked)}
+                  />
+                  <span>开启 Auto-QA 失败自动返修 (`autoRework`)</span>
+                </label>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-400">最大返修次数 (`maxReworkAttempts`):</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    disabled={!planAutoRework}
+                    value={planMaxReworkAttempts}
+                    onChange={(e) =>
+                      setPlanMaxReworkAttempts(
+                        Math.max(0, parseInt(e.target.value, 10) || 0),
+                      )
+                    }
+                    className="w-16 bg-[#060b18] border border-slate-800 rounded-lg px-2 py-1 text-slate-100 font-mono disabled:opacity-40"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={planAutoMerge}
+                    onChange={(e) => setPlanAutoMerge(e.target.checked)}
+                  />
+                  <span>门禁通过自动合并清零 (`autoMerge`)</span>
+                </label>
+
+                <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={planAutoSchedule}
+                    onChange={(e) => setPlanAutoSchedule(e.target.checked)}
+                  />
+                  <span>自动送入闲时调度器 (`autoSchedule`)</span>
+                </label>
+              </div>
+
+              {totalSelectedAssets > 0 && (
+                <div className="text-[11px] text-violet-300 bg-violet-500/10 border border-violet-500/25 rounded-xl px-3 py-2">
+                  将同步继承当前已勾选的 {selectedMcpIds.length} 个 MCP 与{' '}
+                  {selectedSkillIds.length} 个 Skill 作为拆单任务默认挂载资产。
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPlanModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-800/70 text-slate-300 hover:text-white"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={planning}
+                  className="px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-medium disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <Sparkles size={13} />
+                  {planning ? '正在规划拆单...' : '生成 DAG 任务图'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

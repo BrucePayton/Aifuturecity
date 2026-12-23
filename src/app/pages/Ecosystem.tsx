@@ -1,926 +1,1446 @@
-import { useState, useMemo } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { toast } from 'sonner';
 import {
-  Search, Star, Download, CheckCircle2, Plus, ExternalLink,
-  Puzzle, Server, Dna, Filter, Sparkles, Shield, GitBranch,
-  Copy, Check, ChevronDown, ChevronRight, AlertTriangle,
-  Cpu, Database, MessageSquare, FolderOpen, Cloud, Globe,
-  Brain, Wrench, ArrowUpRight, Zap, TrendingUp, Package,
-  BookOpen, Code2, CircleDot, X, Layers, Box, Paintbrush,
-  CreditCard, Bug, Pen, Container, BarChart3, GitFork, Flame,
+  Search,
+  Plus,
+  Puzzle,
+  Server,
+  RefreshCw,
+  Shield,
+  Copy,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  AlertCircle,
+  BookOpen,
+  Code2,
+  Trash2,
+  X,
+  Tag,
+  KeyRound,
+  Power,
+  PowerOff,
+  Edit3,
+  Globe,
+  Users,
+  Building2,
+  Terminal,
 } from 'lucide-react';
 import {
-  ecosystemSkills, mcpServers, evomapGenomes, agentFrameworks,
-  type EcosystemSkill, type SkillSource, type McpServer, type EvomapGenome, type AgentFramework,
-} from '../data/mockData';
+  createMcpAsset,
+  createSkillAsset,
+  deleteMcpAsset,
+  deleteSkillAsset,
+  listMcpAssets,
+  listSkillAssets,
+  updateMcpAsset,
+  updateSkillAsset,
+  type AssetStatus,
+  type AssetVisibility,
+  type CreateMcpAssetInput,
+  type CreateSkillAssetInput,
+  type McpAsset,
+  type McpTransportType,
+  type SkillAsset,
+} from '../api/assets';
+import { ApiError } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 
-type TabId = 'skills' | 'mcp' | 'evomap' | 'frameworks';
+type AssetTabId = 'skills' | 'mcp';
 
-const tabs: { id: TabId; label: string; icon: typeof Puzzle; count: number; desc: string; isNew?: boolean }[] = [
-  { id: 'skills', label: 'Skill 市场', icon: Puzzle, count: ecosystemSkills.length, desc: 'ClaWHub + 平台内置 + EvoMap + 自定义' },
-  { id: 'mcp', label: 'MCP 商店', icon: Server, count: mcpServers.length, desc: 'Model Context Protocol Server 接入' },
-  { id: 'evomap', label: 'EvoMap 进化', icon: Dna, count: evomapGenomes.length, desc: 'Genome Evolution Protocol 能力继承' },
-  { id: 'frameworks', label: 'Agent 框架', icon: Layers, count: agentFrameworks.length, desc: 'GitHub 热门 AI Agent 开源框架', isNew: true },
-];
-
-const sourceFilters: { value: SkillSource | 'all'; label: string; color: string }[] = [
-  { value: 'all', label: '全部', color: 'text-slate-400' },
-  { value: 'native', label: '平台内置', color: 'text-cyan-400' },
-  { value: 'clawhub', label: 'ClaWHub', color: 'text-violet-400' },
-  { value: 'evomap', label: 'EvoMap', color: 'text-emerald-400' },
-  { value: 'custom', label: '我的私有', color: 'text-amber-400' },
-];
-
-const sourceStyles: Record<SkillSource, { bg: string; text: string; border: string; label: string }> = {
-  native: { bg: 'bg-cyan-500/10', text: 'text-cyan-400', border: 'border-cyan-500/20', label: '平台内置' },
-  clawhub: { bg: 'bg-violet-500/10', text: 'text-violet-400', border: 'border-violet-500/20', label: 'ClaWHub' },
-  evomap: { bg: 'bg-emerald-500/10', text: 'text-emerald-400', border: 'border-emerald-500/20', label: 'EvoMap' },
-  custom: { bg: 'bg-amber-500/10', text: 'text-amber-400', border: 'border-amber-500/20', label: '私有' },
+const VISIBILITY_LABELS: Record<
+  AssetVisibility,
+  { label: string; badgeClass: string; Icon: typeof Building2 }
+> = {
+  tenant: {
+    label: '租户私有 (tenant)',
+    badgeClass: 'bg-amber-500/10 text-amber-300 border-amber-500/25',
+    Icon: Building2,
+  },
+  team: {
+    label: '团队共享 (team)',
+    badgeClass: 'bg-violet-500/10 text-violet-300 border-violet-500/25',
+    Icon: Users,
+  },
+  public: {
+    label: '全局公开 (public)',
+    badgeClass: 'bg-cyan-500/10 text-cyan-300 border-cyan-500/25',
+    Icon: Globe,
+  },
 };
 
-const mcpIcons: Record<string, typeof Database> = {
-  github: Code2, database: Database, slack: MessageSquare, folder: FolderOpen,
-  cloud: Cloud, search: Search, brain: Brain, globe: Globe,
-  notion: BookOpen, docker: Container, linear: BarChart3, sentry: Bug,
-  stripe: CreditCard, figma: Paintbrush, k8s: Box,
-};
+function parseCommaList(raw: string): string[] {
+  return raw
+    .split(/[\n,]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
 
-const strategyStyles: Record<string, { bg: string; text: string; label: string }> = {
-  balanced: { bg: 'bg-cyan-500/10', text: 'text-cyan-400', label: '均衡策略' },
-  innovate: { bg: 'bg-violet-500/10', text: 'text-violet-400', label: '创新探索' },
-  harden: { bg: 'bg-emerald-500/10', text: 'text-emerald-400', label: '强化巩固' },
-  'repair-only': { bg: 'bg-amber-500/10', text: 'text-amber-400', label: '修复优先' },
-};
+function parseArgsList(raw: string): string[] {
+  return raw
+    .split(/\s+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
 
-// ─────────────── Skill Card ───────────────
-function SkillCard({ skill }: { skill: EcosystemSkill }) {
-  const [installing, setInstalling] = useState(false);
-  const [installed, setInstalled] = useState(skill.installed);
-  const style = sourceStyles[skill.source];
+function formatErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) {
+    return `[${err.code}] ${err.message}`;
+  }
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return fallback;
+}
 
-  const handleInstall = () => {
-    if (installed) return;
-    setInstalling(true);
-    setTimeout(() => { setInstalling(false); setInstalled(true); }, 1500);
+// ─────────────── Skill Asset Card ───────────────
+function SkillAssetCard({
+  skill,
+  busy,
+  onToggleStatus,
+  onEdit,
+  onHardDelete,
+  onSelectTag,
+}: {
+  skill: SkillAsset;
+  busy: boolean;
+  onToggleStatus: (skill: SkillAsset) => void;
+  onEdit: (skill: SkillAsset) => void;
+  onHardDelete: (skill: SkillAsset) => void;
+  onSelectTag: (tag: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const vis = VISIBILITY_LABELS[skill.visibility] ?? VISIBILITY_LABELS.tenant;
+  const VisIcon = vis.Icon;
+
+  const handleCopyContent = () => {
+    void navigator.clipboard.writeText(skill.contentMd);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="group bg-[#0a1020]/80 border border-slate-800/50 rounded-2xl p-5 hover:border-slate-700/60 transition-all duration-300 relative overflow-hidden"
-    >
-      {/* Ambient glow on hover */}
-      <div className="absolute -top-16 -right-16 w-32 h-32 bg-cyan-500/0 group-hover:bg-cyan-500/5 rounded-full blur-3xl transition-all duration-500 pointer-events-none" />
-
-      <div className="flex items-start justify-between mb-3 relative">
-        <div className="flex items-center gap-2.5">
-          <div className={`w-9 h-9 rounded-xl ${style.bg} ${style.text} flex items-center justify-center border ${style.border}`}>
-            {skill.source === 'evomap' ? <Dna size={16} /> :
-             skill.source === 'clawhub' ? <Package size={16} /> :
-             skill.source === 'native' ? <Zap size={16} /> :
-             <BookOpen size={16} />}
-          </div>
-          <div>
-            <div className="text-sm text-slate-200">{skill.name}</div>
-            <div className="flex items-center gap-2 mt-0.5">
-              <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${style.bg} ${style.text} border ${style.border}`}>{style.label}</span>
-              <span className="text-[10px] text-slate-600 font-mono">v{skill.version}</span>
+    <div className="bg-[#0a1020]/90 border border-slate-800/70 rounded-2xl p-5 hover:border-cyan-500/30 transition-colors flex flex-col justify-between space-y-3">
+      <div className="space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-cyan-400 flex items-center justify-center flex-shrink-0">
+              <BookOpen size={17} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-white truncate flex items-center gap-2">
+                <span>
+                  {skill.namespace}/{skill.name}
+                </span>
+                <span className="text-[10px] font-mono text-slate-400 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800">
+                  v{skill.version}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full border flex items-center gap-1 ${vis.badgeClass}`}
+                >
+                  <VisIcon size={10} />
+                  {vis.label}
+                </span>
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full border ${
+                    skill.status === 'active'
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                      : 'bg-slate-800 text-slate-400 border-slate-700'
+                  }`}
+                >
+                  {skill.status === 'active' ? '活跃 (active)' : '已停用 (deprecated)'}
+                </span>
+              </div>
             </div>
           </div>
+
+          <div className="flex items-center gap-1 flex-shrink-0">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onEdit(skill)}
+              className="p-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/50 disabled:opacity-50"
+              title="编辑 Skill 资产"
+            >
+              <Edit3 size={13} />
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onToggleStatus(skill)}
+              className={`p-1.5 rounded-lg border disabled:opacity-50 ${
+                skill.status === 'active'
+                  ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/25'
+                  : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/25'
+              }`}
+              title={
+                skill.status === 'active'
+                  ? '停用该资产 (标记 deprecated)'
+                  : '重新启用该资产 (标记 active)'
+              }
+            >
+              {skill.status === 'active' ? (
+                <PowerOff size={13} />
+              ) : (
+                <Power size={13} />
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onHardDelete(skill)}
+              className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/25 disabled:opacity-50"
+              title="永久删除该资产"
+            >
+              <Trash2 size={13} />
+            </button>
+          </div>
         </div>
-        <button
-          onClick={handleInstall}
-          disabled={installed || installing}
-          className={`px-3 py-1.5 rounded-lg text-xs transition-all flex items-center gap-1.5 ${
-            installed
-              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 cursor-default'
-              : installing
-              ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 cursor-wait'
-              : 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 hover:bg-cyan-500/20 hover:border-cyan-400/40'
-          }`}
-        >
-          {installed ? <><CheckCircle2 size={12} /> 已安装</> :
-           installing ? <><motion.div animate={{ rotate: 360 }} transition={{ repeat: Infinity, duration: 1 }}><Cpu size={12} /></motion.div> 安装中</> :
-           <><Download size={12} /> 安装</>}
-        </button>
-      </div>
 
-      <p className="text-xs text-slate-500 mb-3 line-clamp-2">{skill.description}</p>
+        <p className="text-xs text-slate-400 leading-relaxed">
+          {skill.description || '暂无资产描述'}
+        </p>
 
-      <div className="flex flex-wrap gap-1.5 mb-3">
-        {skill.capabilities.slice(0, 4).map(c => (
-          <span key={c} className="text-[10px] px-2 py-0.5 bg-slate-800/60 text-slate-400 rounded-full border border-slate-700/30">{c}</span>
-        ))}
-        {skill.capabilities.length > 4 && (
-          <span className="text-[10px] px-2 py-0.5 bg-slate-800/40 text-slate-600 rounded-full">+{skill.capabilities.length - 4}</span>
-        )}
-      </div>
-
-      <div className="flex items-center justify-between text-[11px] text-slate-600">
-        <div className="flex items-center gap-3">
-          {skill.rating > 0 && (
-            <span className="flex items-center gap-1 text-amber-400/80">
-              <Star size={10} className="fill-amber-400/80" /> {skill.rating}
-            </span>
-          )}
-          <span className="flex items-center gap-1">
-            <Download size={10} /> {skill.downloads >= 1000 ? `${(skill.downloads / 1000).toFixed(1)}k` : skill.downloads}
-          </span>
-        </div>
-        <span className="text-slate-700">{skill.author}</span>
-      </div>
-
-      {skill.mcpDependencies && (
-        <div className="mt-2.5 pt-2.5 border-t border-slate-800/40">
-          <div className="flex items-center gap-1 text-[10px] text-slate-600">
-            <Server size={9} /> MCP 依赖:
-            {skill.mcpDependencies.map(d => (
-              <span key={d} className="px-1.5 py-0.5 bg-violet-500/5 text-violet-400/60 rounded border border-violet-500/10">{d}</span>
+        {skill.tags.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {skill.tags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => onSelectTag(tag)}
+                className="text-[10px] px-2 py-0.5 rounded-full bg-slate-900 hover:bg-cyan-500/10 text-slate-300 hover:text-cyan-300 border border-slate-800 hover:border-cyan-500/30 flex items-center gap-1 transition-colors"
+              >
+                <Tag size={9} />
+                {tag}
+              </button>
             ))}
           </div>
-        </div>
-      )}
-    </motion.div>
-  );
-}
-
-// ─────────────── MCP Server Card ───────────────
-function McpCard({ server }: { server: McpServer }) {
-  const [connecting, setConnecting] = useState(false);
-  const [connected, setConnected] = useState(server.connected);
-  const [copied, setCopied] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const Icon = mcpIcons[server.icon] || Wrench;
-
-  const handleConnect = () => {
-    if (connected) return;
-    setConnecting(true);
-    setTimeout(() => { setConnecting(false); setConnected(true); }, 2000);
-  };
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(server.installCommand);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="group bg-[#0a1020]/80 border border-slate-800/50 rounded-2xl p-5 hover:border-slate-700/60 transition-all duration-300 relative overflow-hidden"
-    >
-      <div className="absolute -bottom-12 -right-12 w-24 h-24 bg-violet-500/0 group-hover:bg-violet-500/5 rounded-full blur-3xl transition-all duration-500 pointer-events-none" />
-
-      <div className="flex items-start justify-between mb-3 relative">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500/15 to-cyan-500/15 border border-violet-500/20 flex items-center justify-center text-violet-400">
-            <Icon size={18} />
-          </div>
-          <div>
-            <div className="text-sm text-slate-200">{server.name}</div>
-            <div className="flex items-center gap-2 mt-0.5">
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800/60 text-slate-500 border border-slate-700/30">{
-                server.category === 'code' ? '代码' :
-                server.category === 'data' ? '数据' :
-                server.category === 'communication' ? '通讯' :
-                server.category === 'storage' ? '存储' : '自定义'
-              }</span>
-              <span className="text-[10px] text-slate-600 flex items-center gap-0.5"><TrendingUp size={9} /> {(server.usageCount / 1000).toFixed(1)}k 次调用</span>
-            </div>
-          </div>
-        </div>
-        <button
-          onClick={handleConnect}
-          disabled={connected || connecting}
-          className={`px-3 py-1.5 rounded-lg text-xs transition-all flex items-center gap-1.5 ${
-            connected
-              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 cursor-default'
-              : connecting
-              ? 'bg-violet-500/10 text-violet-400 border border-violet-500/20 cursor-wait'
-              : 'bg-violet-500/10 text-violet-400 border border-violet-500/20 hover:bg-violet-500/20 hover:border-violet-400/40'
-          }`}
-        >
-          {connected ? <><CheckCircle2 size={12} /> 已接入</> :
-           connecting ? <><motion.div animate={{ rotate: 360 }} transition={{ repeat: Infinity, duration: 1 }}><Cpu size={12} /></motion.div> 接入中</> :
-           <><Plus size={12} /> 接入</>}
-        </button>
-      </div>
-
-      <p className="text-xs text-slate-500 mb-3">{server.description}</p>
-
-      {/* Install command */}
-      <div className="flex items-center gap-2 bg-[#060b18] rounded-lg px-3 py-2 mb-3 border border-slate-800/40">
-        <code className="flex-1 text-[11px] text-slate-400 font-mono truncate">{server.installCommand}</code>
-        <button onClick={handleCopy} className="text-slate-600 hover:text-slate-400 transition-colors flex-shrink-0">
-          {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
-        </button>
-      </div>
-
-      {/* Tools */}
-      <button
-        onClick={() => setExpanded(!expanded)}
-        className="flex items-center gap-1.5 text-[11px] text-slate-600 hover:text-slate-400 transition-colors mb-1"
-      >
-        {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        {server.tools.length} 个工具
-      </button>
-      <AnimatePresence>
-        {expanded && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            className="overflow-hidden"
-          >
-            <div className="flex flex-wrap gap-1.5 mt-1.5">
-              {server.tools.map(t => (
-                <span key={t} className="text-[10px] px-2 py-0.5 bg-slate-800/60 text-slate-400 rounded-full border border-slate-700/30 font-mono">{t}</span>
-              ))}
-            </div>
-          </motion.div>
         )}
-      </AnimatePresence>
-    </motion.div>
-  );
-}
 
-// ─────────────── EvoMap Genome Card ───────────────
-function GenomeCard({ genome }: { genome: EvomapGenome }) {
-  const [expanded, setExpanded] = useState(false);
-  const strat = strategyStyles[genome.evolutionStrategy];
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="bg-[#0a1020]/80 border border-slate-800/50 rounded-2xl overflow-hidden hover:border-slate-700/60 transition-all duration-300"
-    >
-      {/* Header */}
-      <div className="p-5 relative">
-        <div className="absolute -top-20 -left-20 w-40 h-40 bg-emerald-500/3 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="flex items-start justify-between mb-3 relative">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/15 to-cyan-500/15 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-              <Dna size={18} />
-            </div>
-            <div>
-              <div className="text-sm text-slate-200">{genome.name}</div>
-              <div className="flex items-center gap-2 mt-0.5">
-                <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${strat.bg} ${strat.text}`}>{strat.label}</span>
-                <span className="text-[10px] text-slate-600 font-mono">v{genome.version}</span>
-                <span className="text-[10px] text-slate-700">Gen.{genome.generation}</span>
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-col items-end gap-1">
-            {genome.isPublished ? (
-              <span className="text-[10px] px-2 py-0.5 bg-emerald-500/10 text-emerald-400 rounded-full border border-emerald-500/20 flex items-center gap-1">
-                <CircleDot size={8} /> 已发布
-              </span>
-            ) : (
-              <span className="text-[10px] px-2 py-0.5 bg-amber-500/10 text-amber-400 rounded-full border border-amber-500/20">草稿</span>
-            )}
-            <span className="text-[10px] text-slate-600 flex items-center gap-1">
-              <GitBranch size={9} /> {genome.inheritedByCount} 继承
-            </span>
-          </div>
-        </div>
-
-        <div className="text-[10px] text-slate-700 font-mono mb-3 truncate">{genome.genomeUri}</div>
-
-        {/* Capabilities */}
-        <div className="space-y-2 mb-3">
-          {genome.capabilities.map(cap => (
-            <div key={cap.name} className="flex items-center gap-3">
-              <span className="text-[11px] text-slate-400 flex-1 truncate">{cap.name}</span>
-              <div className="w-20 h-1.5 bg-slate-800/80 rounded-full overflow-hidden flex-shrink-0">
-                <motion.div
-                  initial={{ width: 0 }}
-                  animate={{ width: `${cap.successRate}%` }}
-                  transition={{ duration: 1, delay: 0.3 }}
-                  className={`h-full rounded-full ${
-                    cap.successRate >= 95 ? 'bg-emerald-500' :
-                    cap.successRate >= 90 ? 'bg-cyan-500' :
-                    'bg-amber-500'
-                  }`}
-                />
-              </div>
-              <span className="text-[10px] text-slate-500 w-10 text-right font-mono">{cap.successRate}%</span>
-            </div>
-          ))}
-        </div>
-
-        {/* Toggle */}
-        <button
-          onClick={() => setExpanded(!expanded)}
-          className="flex items-center gap-1.5 text-[11px] text-slate-600 hover:text-slate-400 transition-colors"
-        >
-          {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-          策略 & 踩坑记录
-        </button>
-      </div>
-
-      {/* Expanded Details */}
-      <AnimatePresence>
-        {expanded && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            className="overflow-hidden"
-          >
-            <div className="px-5 pb-5 space-y-3 border-t border-slate-800/40 pt-3">
-              {/* Strategies */}
-              <div>
-                <div className="text-[10px] text-slate-600 mb-1.5 flex items-center gap-1"><Sparkles size={10} /> 协作策略</div>
-                {genome.strategies.map((s, i) => (
-                  <div key={i} className="flex gap-2 mb-1.5">
-                    <span className={`text-[9px] px-1.5 py-0.5 rounded flex-shrink-0 ${
-                      s.phase === 'planning' ? 'bg-cyan-500/10 text-cyan-400' :
-                      s.phase === 'execution' ? 'bg-violet-500/10 text-violet-400' :
-                      'bg-emerald-500/10 text-emerald-400'
-                    }`}>{s.phase}</span>
-                    <span className="text-[11px] text-slate-500">{s.pattern}</span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Pitfalls */}
-              <div>
-                <div className="text-[10px] text-slate-600 mb-1.5 flex items-center gap-1"><AlertTriangle size={10} /> 踩坑记录</div>
-                {genome.pitfalls.map((p, i) => (
-                  <div key={i} className="flex gap-2 mb-1.5 items-start">
-                    <span className={`text-[9px] px-1.5 py-0.5 rounded flex-shrink-0 ${
-                      p.severity === 'high' ? 'bg-red-500/10 text-red-400' :
-                      p.severity === 'medium' ? 'bg-amber-500/10 text-amber-400' :
-                      'bg-slate-800/60 text-slate-500'
-                    }`}>{p.severity}</span>
-                    <span className="text-[11px] text-slate-500">{p.description}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </motion.div>
-  );
-}
-
-// ─────────────── Agent Framework Card ───────────────
-const categoryStyles: Record<string, { bg: string; text: string; label: string }> = {
-  framework: { bg: 'bg-cyan-500/10', text: 'text-cyan-400', label: '框架' },
-  platform: { bg: 'bg-violet-500/10', text: 'text-violet-400', label: '平台' },
-  protocol: { bg: 'bg-emerald-500/10', text: 'text-emerald-400', label: '协议' },
-  toolkit: { bg: 'bg-amber-500/10', text: 'text-amber-400', label: '工具集' },
-};
-
-const langColors: Record<string, string> = {
-  'Python': 'bg-blue-400', 'TypeScript': 'bg-sky-400', 'C#': 'bg-violet-400',
-};
-
-function FrameworkCard({ fw }: { fw: AgentFramework }) {
-  const cat = categoryStyles[fw.category] || categoryStyles.framework;
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="group bg-[#0a1020]/80 border border-slate-800/50 rounded-2xl p-5 hover:border-slate-700/60 transition-all duration-300 relative overflow-hidden"
-    >
-      <div className="absolute -top-20 -right-20 w-40 h-40 bg-rose-500/0 group-hover:bg-rose-500/4 rounded-full blur-3xl transition-all duration-500 pointer-events-none" />
-
-      {/* Header */}
-      <div className="flex items-start justify-between mb-3 relative">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500/15 to-orange-500/15 border border-rose-500/20 flex items-center justify-center text-rose-400">
-            {fw.category === 'protocol' ? <Globe size={18} /> :
-             fw.category === 'platform' ? <Layers size={18} /> :
-             fw.category === 'toolkit' ? <Wrench size={18} /> :
-             <Code2 size={18} />}
-          </div>
-          <div>
-            <div className="text-sm text-slate-200 flex items-center gap-2">
-              {fw.name}
-              {fw.trending && (
-                <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-gradient-to-r from-rose-500/15 to-orange-500/15 text-rose-400 border border-rose-500/15 flex items-center gap-0.5">
-                  <Flame size={8} /> Trending
-                </span>
+        <div className="border-t border-slate-800/60 pt-2.5">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="text-[11px] text-cyan-300 hover:text-cyan-200 flex items-center gap-1"
+            >
+              {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              查看 SKILL.md 指令正文 ({skill.contentMd.length} chars)
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyContent}
+              className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1"
+            >
+              {copied ? (
+                <>
+                  <Check size={12} className="text-emerald-400" /> 已复制
+                </>
+              ) : (
+                <>
+                  <Copy size={12} /> 复制正文
+                </>
               )}
-            </div>
-            <div className="flex items-center gap-2 mt-0.5">
-              <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${cat.bg} ${cat.text}`}>{cat.label}</span>
-              <span className="flex items-center gap-1 text-[10px] text-slate-600">
-                <span className={`w-2 h-2 rounded-full ${langColors[fw.language] || 'bg-slate-500'}`} />
-                {fw.language}
-              </span>
-            </div>
+            </button>
           </div>
-        </div>
-        <a
-          href={`https://${fw.githubUrl}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="px-3 py-1.5 rounded-lg text-xs bg-slate-800/60 text-slate-400 border border-slate-700/30 hover:bg-slate-800/80 hover:text-slate-200 transition-all flex items-center gap-1.5"
-        >
-          <ExternalLink size={11} /> GitHub
-        </a>
-      </div>
 
-      <p className="text-xs text-slate-500 mb-3 line-clamp-2">{fw.description}</p>
-
-      {/* Highlights */}
-      <div className="flex flex-wrap gap-1.5 mb-3">
-        {fw.highlights.map(h => (
-          <span key={h} className="text-[10px] px-2 py-0.5 bg-slate-800/60 text-slate-400 rounded-full border border-slate-700/30">{h}</span>
-        ))}
-      </div>
-
-      {/* Tags */}
-      <div className="flex flex-wrap gap-1 mb-3">
-        {fw.tags.slice(0, 5).map(t => (
-          <span key={t} className="text-[9px] px-1.5 py-0.5 bg-slate-800/40 text-slate-600 rounded font-mono">{t}</span>
-        ))}
-      </div>
-
-      {/* Stats */}
-      <div className="flex items-center justify-between text-[11px] text-slate-600 pt-2.5 border-t border-slate-800/40">
-        <div className="flex items-center gap-3">
-          <span className="flex items-center gap-1 text-amber-400/80">
-            <Star size={10} className="fill-amber-400/80" /> {fw.stars >= 1000 ? `${(fw.stars / 1000).toFixed(1)}k` : fw.stars}
-          </span>
-          <span className="flex items-center gap-1">
-            <GitFork size={10} /> {fw.forks >= 1000 ? `${(fw.forks / 1000).toFixed(1)}k` : fw.forks}
-          </span>
-          {fw.weeklyGrowth > 2 && (
-            <span className="flex items-center gap-0.5 text-emerald-400/70">
-              <TrendingUp size={9} /> +{fw.weeklyGrowth}%/周
-            </span>
+          {expanded && (
+            <pre className="mt-2 bg-[#050914] border border-slate-800/80 rounded-xl p-3 text-[11px] text-slate-300 font-mono whitespace-pre-wrap max-h-56 overflow-y-auto">
+              {skill.contentMd}
+            </pre>
           )}
         </div>
-        <span className="text-slate-700 text-[10px]">{fw.license}</span>
       </div>
-    </motion.div>
+
+      <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono pt-1 border-t border-slate-800/40">
+        <span className="truncate" title={skill.id}>
+          ID: {skill.id}
+        </span>
+        <span>挂载路径: .aifc-runtime/skills/{skill.name}/SKILL.md</span>
+      </div>
+    </div>
   );
 }
 
-// ─────────────── Custom MCP Modal ───────────────
-function CustomMcpModal({ onClose }: { onClose: () => void }) {
+// ─────────────── MCP Asset Card ───────────────
+function McpAssetCard({
+  asset,
+  busy,
+  onToggleStatus,
+  onEdit,
+  onHardDelete,
+  onSelectTag,
+}: {
+  asset: McpAsset;
+  busy: boolean;
+  onToggleStatus: (asset: McpAsset) => void;
+  onEdit: (asset: McpAsset) => void;
+  onHardDelete: (asset: McpAsset) => void;
+  onSelectTag: (tag: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const vis = VISIBILITY_LABELS[asset.visibility] ?? VISIBILITY_LABELS.tenant;
+  const VisIcon = vis.Icon;
+
+  const endpointDisplay =
+    asset.transport === 'stdio'
+      ? [asset.command, ...(asset.args ?? [])].filter(Boolean).join(' ')
+      : asset.url || '';
+
+  const handleCopyEndpoint = () => {
+    if (!endpointDisplay) return;
+    void navigator.clipboard.writeText(endpointDisplay);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center"
+    <div className="bg-[#0a1020]/90 border border-slate-800/70 rounded-2xl p-5 hover:border-violet-500/30 transition-colors flex flex-col justify-between space-y-3">
+      <div className="space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-violet-500/10 border border-violet-500/25 text-violet-400 flex items-center justify-center flex-shrink-0">
+              <Server size={17} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-white truncate flex items-center gap-2">
+                <span>
+                  {asset.namespace}/{asset.name}
+                </span>
+                <span className="text-[10px] font-mono text-slate-400 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800">
+                  v{asset.version}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/30 font-mono uppercase">
+                  {asset.transport}
+                </span>
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full border flex items-center gap-1 ${vis.badgeClass}`}
+                >
+                  <VisIcon size={10} />
+                  {vis.label}
+                </span>
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full border ${
+                    asset.status === 'active'
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                      : 'bg-slate-800 text-slate-400 border-slate-700'
+                  }`}
+                >
+                  {asset.status === 'active' ? '活跃 (active)' : '已停用 (deprecated)'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 flex-shrink-0">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onEdit(asset)}
+              className="p-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/50 disabled:opacity-50"
+              title="编辑 MCP 资产"
+            >
+              <Edit3 size={13} />
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onToggleStatus(asset)}
+              className={`p-1.5 rounded-lg border disabled:opacity-50 ${
+                asset.status === 'active'
+                  ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/25'
+                  : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/25'
+              }`}
+              title={
+                asset.status === 'active'
+                  ? '停用该资产 (标记 deprecated)'
+                  : '重新启用该资产 (标记 active)'
+              }
+            >
+              {asset.status === 'active' ? (
+                <PowerOff size={13} />
+              ) : (
+                <Power size={13} />
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onHardDelete(asset)}
+              className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/25 disabled:opacity-50"
+              title="永久删除该资产"
+            >
+              <Trash2 size={13} />
+            </button>
+          </div>
+        </div>
+
+        <p className="text-xs text-slate-400 leading-relaxed">
+          {asset.description || '暂无资产描述'}
+        </p>
+
+        {/* Command or URL box */}
+        <div className="flex items-center gap-2 bg-[#060b18] rounded-xl px-3 py-2 border border-slate-800/70">
+          <Terminal size={12} className="text-violet-400 flex-shrink-0" />
+          <code className="flex-1 text-[11px] text-slate-200 font-mono truncate">
+            {endpointDisplay || '(未配置启动命令或 URL)'}
+          </code>
+          {endpointDisplay && (
+            <button
+              type="button"
+              onClick={handleCopyEndpoint}
+              className="text-slate-400 hover:text-white flex-shrink-0"
+              title="复制命令/URL"
+            >
+              {copied ? (
+                <Check size={13} className="text-emerald-400" />
+              ) : (
+                <Copy size={13} />
+              )}
+            </button>
+          )}
+        </div>
+
+        {/* Secret Env Refs */}
+        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+          <span className="text-slate-500 flex items-center gap-1">
+            <KeyRound size={11} className="text-amber-400" />
+            密钥引用 (envRefs):
+          </span>
+          {asset.envRefs.length === 0 ? (
+            <span className="text-slate-600">无需外部环境变量</span>
+          ) : (
+            asset.envRefs.map((refName) => (
+              <span
+                key={refName}
+                className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/25 font-mono text-[10px]"
+              >
+                ${refName}
+              </span>
+            ))
+          )}
+        </div>
+
+        {asset.tags.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {asset.tags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => onSelectTag(tag)}
+                className="text-[10px] px-2 py-0.5 rounded-full bg-slate-900 hover:bg-violet-500/10 text-slate-300 hover:text-violet-300 border border-slate-800 hover:border-violet-500/30 flex items-center gap-1 transition-colors"
+              >
+                <Tag size={9} />
+                {tag}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono pt-1 border-t border-slate-800/40">
+        <span className="truncate" title={asset.id}>
+          ID: {asset.id}
+        </span>
+        <span>挂载配置: .aifc-runtime/mcp-servers.json</span>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────── Create / Edit MCP Asset Modal ───────────────
+function McpAssetFormModal({
+  initial,
+  onClose,
+  onSaved,
+}: {
+  initial?: McpAsset | null;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const isEdit = Boolean(initial);
+  const [namespace, setNamespace] = useState(initial?.namespace ?? 'enterprise');
+  const [name, setName] = useState(initial?.name ?? '');
+  const [version, setVersion] = useState(initial?.version ?? '1.0.0');
+  const [description, setDescription] = useState(initial?.description ?? '');
+  const [transport, setTransport] = useState<McpTransportType>(
+    initial?.transport ?? 'stdio',
+  );
+  const [command, setCommand] = useState(initial?.command ?? 'npx');
+  const [argsText, setArgsText] = useState((initial?.args ?? []).join(' '));
+  const [url, setUrl] = useState(initial?.url ?? '');
+  const [envRefsText, setEnvRefsText] = useState(
+    (initial?.envRefs ?? []).join(', '),
+  );
+  const [visibility, setVisibility] = useState<AssetVisibility>(
+    initial?.visibility ?? 'tenant',
+  );
+  const [tagsText, setTagsText] = useState((initial?.tags ?? []).join(', '));
+  const [status, setStatus] = useState<AssetStatus>(initial?.status ?? 'active');
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!namespace.trim() || !name.trim()) {
+      setFormError('请填写命名空间 (namespace) 与资产名称 (name)');
+      return;
+    }
+    if (transport === 'stdio' && !command.trim()) {
+      setFormError('stdio 传输模式下必须填写可执行命令 (command)');
+      return;
+    }
+    if ((transport === 'sse' || transport === 'http') && !url.trim()) {
+      setFormError(`${transport.toUpperCase()} 传输模式下必须填写服务端 URL`);
+      return;
+    }
+
+    const payload: CreateMcpAssetInput = {
+      namespace: namespace.trim(),
+      name: name.trim(),
+      version: version.trim() || '1.0.0',
+      description: description.trim(),
+      transport,
+      command: transport === 'stdio' ? command.trim() : undefined,
+      args: transport === 'stdio' ? parseArgsList(argsText) : undefined,
+      url: transport !== 'stdio' ? url.trim() : undefined,
+      envRefs: parseCommaList(envRefsText),
+      visibility,
+      tags: parseCommaList(tagsText),
+      status,
+    };
+
+    try {
+      setSubmitting(true);
+      setFormError(null);
+      if (isEdit && initial) {
+        await updateMcpAsset(initial.id, payload);
+        toast.success(`已更新 MCP 资产 ${payload.namespace}/${payload.name}`);
+      } else {
+        await createMcpAsset(payload);
+        toast.success(`已发布企业级 MCP 资产 ${payload.namespace}/${payload.name}`);
+      }
+      await onSaved();
+      onClose();
+    } catch (err) {
+      const msg = formatErrorMessage(err, '保存 MCP 资产失败');
+      setFormError(msg);
+      toast.error(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
-      <motion.div
-        initial={{ scale: 0.95, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        exit={{ scale: 0.95, opacity: 0 }}
-        className="bg-[#0a1020] border border-slate-700/50 rounded-2xl w-full max-w-lg p-6 shadow-2xl"
-        onClick={e => e.stopPropagation()}
+      <div
+        className="bg-[#0a1020] border border-slate-700/60 rounded-2xl w-full max-w-xl p-6 shadow-2xl max-h-[92vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between mb-5">
-          <div className="flex items-center gap-2 text-slate-200 text-sm">
-            <Plus size={16} className="text-violet-400" /> 添加自定义 MCP Server
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2 text-white font-medium text-sm">
+            <Server size={16} className="text-violet-400" />
+            {isEdit ? '编辑企业级 MCP 工具资产' : '注册/发布企业级 MCP 工具资产'}
           </div>
-          <button onClick={onClose} className="text-slate-600 hover:text-slate-400"><X size={16} /></button>
-        </div>
-
-        <div className="space-y-4">
-          <div>
-            <label className="text-xs text-slate-500 mb-1.5 block">Server 名称</label>
-            <input className="w-full bg-[#060b18] border border-slate-800/60 rounded-xl px-3 py-2.5 text-sm text-slate-200 placeholder:text-slate-700 outline-none focus:border-violet-500/40 transition-colors" placeholder="my-custom-server" />
-          </div>
-          <div>
-            <label className="text-xs text-slate-500 mb-1.5 block">安装命令 (stdio 或 URL)</label>
-            <input className="w-full bg-[#060b18] border border-slate-800/60 rounded-xl px-3 py-2.5 text-sm text-slate-200 placeholder:text-slate-700 outline-none focus:border-violet-500/40 transition-colors font-mono" placeholder="npx @your-org/mcp-server-xxx" />
-          </div>
-          <div>
-            <label className="text-xs text-slate-500 mb-1.5 block">环境变量 (JSON, 可选)</label>
-            <textarea className="w-full bg-[#060b18] border border-slate-800/60 rounded-xl px-3 py-2.5 text-sm text-slate-200 placeholder:text-slate-700 outline-none focus:border-violet-500/40 transition-colors font-mono h-20 resize-none" placeholder='{"API_KEY": "xxx"}' />
-          </div>
-          <button className="w-full bg-gradient-to-r from-violet-600/20 to-cyan-600/20 hover:from-violet-600/30 hover:to-cyan-600/30 border border-violet-500/30 text-violet-400 rounded-xl py-2.5 text-sm transition-all hover:border-violet-400/50">
-            安装并测试连接
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-500 hover:text-white"
+          >
+            <X size={16} />
           </button>
         </div>
-      </motion.div>
-    </motion.div>
+
+        {formError && (
+          <div className="mb-4 rounded-xl bg-red-500/15 border border-red-500/35 px-3.5 py-2.5 text-xs text-red-200 flex items-start gap-2">
+            <AlertCircle size={14} className="text-red-400 flex-shrink-0 mt-0.5" />
+            <span>{formError}</span>
+          </div>
+        )}
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5 text-xs">
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="text-slate-400 mb-1 block">Namespace *</label>
+              <input
+                value={namespace}
+                onChange={(e) => setNamespace(e.target.value)}
+                placeholder="enterprise"
+                className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-violet-500/50"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 mb-1 block">资产名称 (name) *</label>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="postgres-readonly"
+                className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-violet-500/50"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 mb-1 block">SemVer 版本 *</label>
+              <input
+                value={version}
+                onChange={(e) => setVersion(e.target.value)}
+                placeholder="1.0.0"
+                className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-violet-500/50"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-slate-400 mb-1 block">资产用途描述</label>
+            <input
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="只读查询企业数据仓库 Schema 与诊断慢查询"
+              className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-violet-500/50"
+            />
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="text-slate-400 mb-1 block">传输协议 (transport)</label>
+              <select
+                value={transport}
+                onChange={(e) => setTransport(e.target.value as McpTransportType)}
+                className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-violet-500/50"
+              >
+                <option value="stdio">stdio (本地子进程)</option>
+                <option value="sse">sse (Server-Sent Events)</option>
+                <option value="http">http (Streamable HTTP)</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-slate-400 mb-1 block">可见性范围 (visibility)</label>
+              <select
+                value={visibility}
+                onChange={(e) => setVisibility(e.target.value as AssetVisibility)}
+                className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-violet-500/50"
+              >
+                <option value="tenant">tenant (租户内可见)</option>
+                <option value="team">team (团队共享)</option>
+                <option value="public">public (全局公开)</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-slate-400 mb-1 block">资产状态 (status)</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as AssetStatus)}
+                className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-violet-500/50"
+              >
+                <option value="active">active (活跃可挂载)</option>
+                <option value="deprecated">deprecated (停用归档)</option>
+              </select>
+            </div>
+          </div>
+
+          {transport === 'stdio' ? (
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="text-slate-400 mb-1 block">启动命令 (command) *</label>
+                <input
+                  value={command}
+                  onChange={(e) => setCommand(e.target.value)}
+                  placeholder="npx"
+                  className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-violet-500/50"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="text-slate-400 mb-1 block">
+                  命令参数 (args，以空格分隔)
+                </label>
+                <input
+                  value={argsText}
+                  onChange={(e) => setArgsText(e.target.value)}
+                  placeholder="-y @modelcontextprotocol/server-postgres"
+                  className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-violet-500/50"
+                />
+              </div>
+            </div>
+          ) : (
+            <div>
+              <label className="text-slate-400 mb-1 block">
+                远程端点 URL ({transport.toUpperCase()}) *
+              </label>
+              <input
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://mcp.internal.example.com/sse"
+                className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-violet-500/50"
+              />
+            </div>
+          )}
+
+          <div>
+            <label className="text-slate-400 mb-1 flex items-center justify-between">
+              <span>密钥环境变量名引用 (envRefs，逗号分隔)</span>
+              <span className="text-[10px] text-amber-300">
+                仅允许变量名如 GITHUB_TOKEN，严禁填入 KEY=VALUE 明文密钥
+              </span>
+            </label>
+            <input
+              value={envRefsText}
+              onChange={(e) => setEnvRefsText(e.target.value)}
+              placeholder="PG_READONLY_URL, GITHUB_TOKEN"
+              className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-violet-500/50"
+            />
+          </div>
+
+          <div>
+            <label className="text-slate-400 mb-1 block">
+              分类标签 (tags，逗号分隔)
+            </label>
+            <input
+              value={tagsText}
+              onChange={(e) => setTagsText(e.target.value)}
+              placeholder="database, postgres, readonly"
+              className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-violet-500/50"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl bg-slate-800/70 text-slate-300 hover:text-white"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="px-5 py-2 rounded-xl bg-violet-500 hover:bg-violet-400 text-slate-950 font-medium disabled:opacity-50"
+            >
+              {submitting ? '提交中...' : isEdit ? '保存变更' : '立即发布 MCP 资产'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }
 
-// ─────────────── Main Page ───────────────
+// ─────────────── Create / Edit Skill Asset Modal ───────────────
+function SkillAssetFormModal({
+  initial,
+  onClose,
+  onSaved,
+}: {
+  initial?: SkillAsset | null;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const isEdit = Boolean(initial);
+  const [namespace, setNamespace] = useState(initial?.namespace ?? 'enterprise');
+  const [name, setName] = useState(initial?.name ?? '');
+  const [version, setVersion] = useState(initial?.version ?? '1.0.0');
+  const [description, setDescription] = useState(initial?.description ?? '');
+  const [contentMd, setContentMd] = useState(
+    initial?.contentMd ??
+      '# Skill Specification\n\n## Goal\n描述执行节点在按单挂载本技能时遵循的工程规范与检查步骤。\n',
+  );
+  const [visibility, setVisibility] = useState<AssetVisibility>(
+    initial?.visibility ?? 'tenant',
+  );
+  const [tagsText, setTagsText] = useState((initial?.tags ?? []).join(', '));
+  const [status, setStatus] = useState<AssetStatus>(initial?.status ?? 'active');
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!namespace.trim() || !name.trim()) {
+      setFormError('请填写命名空间 (namespace) 与技能名称 (name)');
+      return;
+    }
+    if (!contentMd.trim()) {
+      setFormError('请填写 Markdown 技能指令正文 (contentMd)');
+      return;
+    }
+
+    const payload: CreateSkillAssetInput = {
+      namespace: namespace.trim(),
+      name: name.trim(),
+      version: version.trim() || '1.0.0',
+      description: description.trim(),
+      contentMd,
+      visibility,
+      tags: parseCommaList(tagsText),
+      status,
+    };
+
+    try {
+      setSubmitting(true);
+      setFormError(null);
+      if (isEdit && initial) {
+        await updateSkillAsset(initial.id, payload);
+        toast.success(`已更新 Skill 资产 ${payload.namespace}/${payload.name}`);
+      } else {
+        await createSkillAsset(payload);
+        toast.success(`已发布企业级 Skill 资产 ${payload.namespace}/${payload.name}`);
+      }
+      await onSaved();
+      onClose();
+    } catch (err) {
+      const msg = formatErrorMessage(err, '保存 Skill 资产失败');
+      setFormError(msg);
+      toast.error(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="bg-[#0a1020] border border-slate-700/60 rounded-2xl w-full max-w-xl p-6 shadow-2xl max-h-[92vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2 text-white font-medium text-sm">
+            <BookOpen size={16} className="text-cyan-400" />
+            {isEdit ? '编辑企业级 Skill 技能资产' : '注册/发布企业级 Skill 技能资产'}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-500 hover:text-white"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {formError && (
+          <div className="mb-4 rounded-xl bg-red-500/15 border border-red-500/35 px-3.5 py-2.5 text-xs text-red-200 flex items-start gap-2">
+            <AlertCircle size={14} className="text-red-400 flex-shrink-0 mt-0.5" />
+            <span>{formError}</span>
+          </div>
+        )}
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5 text-xs">
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="text-slate-400 mb-1 block">Namespace *</label>
+              <input
+                value={namespace}
+                onChange={(e) => setNamespace(e.target.value)}
+                placeholder="enterprise"
+                className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-cyan-500/50"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 mb-1 block">技能名称 (name) *</label>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="clean-architecture-review"
+                className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-cyan-500/50"
+              />
+            </div>
+            <div>
+              <label className="text-slate-400 mb-1 block">SemVer 版本 *</label>
+              <input
+                value={version}
+                onChange={(e) => setVersion(e.target.value)}
+                placeholder="1.0.0"
+                className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-cyan-500/50"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-slate-400 mb-1 block">技能摘要描述</label>
+            <input
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="强制校验分层边界、依赖反转与无静默吞错规范"
+              className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-cyan-500/50"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-slate-400 mb-1 block">可见性范围 (visibility)</label>
+              <select
+                value={visibility}
+                onChange={(e) => setVisibility(e.target.value as AssetVisibility)}
+                className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-cyan-500/50"
+              >
+                <option value="tenant">tenant (租户内可见)</option>
+                <option value="team">team (团队共享)</option>
+                <option value="public">public (全局公开)</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-slate-400 mb-1 block">资产状态 (status)</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as AssetStatus)}
+                className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 outline-none focus:border-cyan-500/50"
+              >
+                <option value="active">active (活跃可挂载)</option>
+                <option value="deprecated">deprecated (停用归档)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="text-slate-400 mb-1 block">
+              分类标签 (tags，逗号分隔)
+            </label>
+            <input
+              value={tagsText}
+              onChange={(e) => setTagsText(e.target.value)}
+              placeholder="architecture, review, typescript"
+              className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-cyan-500/50"
+            />
+          </div>
+
+          <div>
+            <label className="text-slate-400 mb-1 flex items-center justify-between">
+              <span>SKILL.md 指令正文 (Markdown) *</span>
+              <span className="text-[10px] text-cyan-400 font-mono">
+                派单时落盘至 &lt;worktree&gt;/.aifc-runtime/skills/&lt;name&gt;/SKILL.md
+              </span>
+            </label>
+            <textarea
+              value={contentMd}
+              onChange={(e) => setContentMd(e.target.value)}
+              rows={8}
+              className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-cyan-500/50"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl bg-slate-800/70 text-slate-300 hover:text-white"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-medium disabled:opacity-50"
+            >
+              {submitting ? '提交中...' : isEdit ? '保存变更' : '立即发布 Skill 资产'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────── Main Enterprise Asset Store Page ───────────────
 export function Ecosystem() {
-  const [activeTab, setActiveTab] = useState<TabId>('skills');
+  const { tenantId } = useAuth();
+  const [activeTab, setActiveTab] = useState<AssetTabId>('skills');
+  const [skills, setSkills] = useState<SkillAsset[]>([]);
+  const [mcpAssets, setMcpAssets] = useState<McpAsset[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyAssetId, setBusyAssetId] = useState<string | null>(null);
+
+  // Filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [sourceFilter, setSourceFilter] = useState<SkillSource | 'all'>('all');
-  const [frameworkCategory, setFrameworkCategory] = useState<AgentFramework['category'] | 'all'>('all');
-  const [showCustomMcp, setShowCustomMcp] = useState(false);
+  const [selectedTag, setSelectedTag] = useState('');
+  const [visibilityFilter, setVisibilityFilter] = useState<AssetVisibility | 'all'>(
+    'all',
+  );
+  const [statusFilter, setStatusFilter] = useState<AssetStatus | 'all'>('all');
 
-  const installedSkillCount = ecosystemSkills.filter(s => s.installed).length;
-  const connectedMcpCount = mcpServers.filter(s => s.connected).length;
+  // Modals
+  const [skillModalState, setSkillModalState] = useState<{
+    open: boolean;
+    editing: SkillAsset | null;
+  }>({ open: false, editing: null });
+  const [mcpModalState, setMcpModalState] = useState<{
+    open: boolean;
+    editing: McpAsset | null;
+  }>({ open: false, editing: null });
 
-  const filteredSkills = useMemo(() => {
-    return ecosystemSkills.filter(s => {
-      const matchSearch = !searchQuery || s.name.toLowerCase().includes(searchQuery.toLowerCase()) || s.capabilities.some(c => c.toLowerCase().includes(searchQuery.toLowerCase()));
-      const matchSource = sourceFilter === 'all' || s.source === sourceFilter;
-      return matchSearch && matchSource;
-    });
-  }, [searchQuery, sourceFilter]);
+  const loadAssets = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const [skillRes, mcpRes] = await Promise.all([
+        listSkillAssets({
+          visibility: visibilityFilter === 'all' ? undefined : visibilityFilter,
+          status: statusFilter === 'all' ? undefined : statusFilter,
+          tag: selectedTag.trim() || undefined,
+          search: searchQuery.trim() || undefined,
+        }),
+        listMcpAssets({
+          visibility: visibilityFilter === 'all' ? undefined : visibilityFilter,
+          status: statusFilter === 'all' ? undefined : statusFilter,
+          tag: selectedTag.trim() || undefined,
+          search: searchQuery.trim() || undefined,
+        }),
+      ]);
+      setSkills(skillRes.items);
+      setMcpAssets(mcpRes.items);
+    } catch (err) {
+      const msg = formatErrorMessage(
+        err,
+        '无法从网关加载企业级 MCP / Skills 资产 (/api/assets/*)',
+      );
+      setError(msg);
+      toast.error(`资产中心请求失败: ${msg}`);
+    } finally {
+      setLoading(false);
+    }
+  }, [visibilityFilter, statusFilter, selectedTag, searchQuery]);
 
-  const filteredMcp = useMemo(() => {
-    return mcpServers.filter(s => {
-      return !searchQuery || s.name.toLowerCase().includes(searchQuery.toLowerCase()) || s.description.includes(searchQuery);
-    });
-  }, [searchQuery]);
+  useEffect(() => {
+    void loadAssets();
+  }, [loadAssets, tenantId]);
 
-  const filteredFrameworks = useMemo(() => {
-    return agentFrameworks.filter(fw => {
-      const matchSearch = !searchQuery || fw.name.toLowerCase().includes(searchQuery.toLowerCase()) || fw.tags.some(t => t.toLowerCase().includes(searchQuery.toLowerCase()));
-      const matchCategory = frameworkCategory === 'all' || fw.category === frameworkCategory;
-      return matchSearch && matchCategory;
-    });
-  }, [searchQuery, frameworkCategory]);
+  const availableTags = useMemo(() => {
+    const source = activeTab === 'skills' ? skills : mcpAssets;
+    const set = new Set<string>();
+    for (const item of source) {
+      for (const t of item.tags ?? []) {
+        if (t.trim()) set.add(t.trim());
+      }
+    }
+    return Array.from(set).sort();
+  }, [activeTab, skills, mcpAssets]);
 
-  const featuredSkills = filteredSkills.filter(s => s.featured);
-  const otherSkills = filteredSkills.filter(s => !s.featured);
+  const activeSkillsCount = useMemo(
+    () => skills.filter((s) => s.status === 'active').length,
+    [skills],
+  );
+  const activeMcpCount = useMemo(
+    () => mcpAssets.filter((m) => m.status === 'active').length,
+    [mcpAssets],
+  );
+
+  const handleToggleSkillStatus = async (skill: SkillAsset) => {
+    const nextStatus: AssetStatus =
+      skill.status === 'active' ? 'deprecated' : 'active';
+    try {
+      setBusyAssetId(skill.id);
+      setError(null);
+      await updateSkillAsset(skill.id, { status: nextStatus });
+      toast.success(
+        nextStatus === 'active'
+          ? `已重新启用 Skill ${skill.namespace}/${skill.name}`
+          : `已停用 Skill ${skill.namespace}/${skill.name} (deprecated)`,
+      );
+      await loadAssets();
+    } catch (err) {
+      const msg = formatErrorMessage(err, '更新 Skill 状态失败');
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setBusyAssetId(null);
+    }
+  };
+
+  const handleHardDeleteSkill = async (skill: SkillAsset) => {
+    try {
+      setBusyAssetId(skill.id);
+      setError(null);
+      await deleteSkillAsset(skill.id, { hard: true });
+      toast.success(`已删除 Skill 资产 ${skill.namespace}/${skill.name}`);
+      await loadAssets();
+    } catch (err) {
+      const msg = formatErrorMessage(err, '删除 Skill 资产失败');
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setBusyAssetId(null);
+    }
+  };
+
+  const handleToggleMcpStatus = async (asset: McpAsset) => {
+    const nextStatus: AssetStatus =
+      asset.status === 'active' ? 'deprecated' : 'active';
+    try {
+      setBusyAssetId(asset.id);
+      setError(null);
+      await updateMcpAsset(asset.id, { status: nextStatus });
+      toast.success(
+        nextStatus === 'active'
+          ? `已重新启用 MCP 资产 ${asset.namespace}/${asset.name}`
+          : `已停用 MCP 资产 ${asset.namespace}/${asset.name} (deprecated)`,
+      );
+      await loadAssets();
+    } catch (err) {
+      const msg = formatErrorMessage(err, '更新 MCP 资产状态失败');
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setBusyAssetId(null);
+    }
+  };
+
+  const handleHardDeleteMcp = async (asset: McpAsset) => {
+    try {
+      setBusyAssetId(asset.id);
+      setError(null);
+      await deleteMcpAsset(asset.id, { hard: true });
+      toast.success(`已删除 MCP 资产 ${asset.namespace}/${asset.name}`);
+      await loadAssets();
+    } catch (err) {
+      const msg = formatErrorMessage(err, '删除 MCP 资产失败');
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setBusyAssetId(null);
+    }
+  };
 
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h1 className="text-xl text-white flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-500/20 to-emerald-500/20 border border-violet-500/20 flex items-center justify-center">
-              <Puzzle size={16} className="text-violet-400" />
+          <h1 className="text-xl text-white font-semibold flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border border-cyan-500/25 flex items-center justify-center">
+              <Puzzle size={17} className="text-cyan-400" />
             </div>
-            开放生态
+            企业级 MCP &amp; Skills 资产注册中心
           </h1>
-          <p className="text-xs text-slate-600 mt-1.5">
-            接入 ClaWHub / MCP / EvoMap / Agent 框架四大开源生态，实现 AI 助手能力的开放流通
+          <p className="text-xs text-slate-400 mt-1.5">
+            持久化托管多租户 MCP Server 与 Markdown 原生 Skill 资产，支持协作工作台按单零残留动态挂载（当前租户:{' '}
+            <code className="text-cyan-300 font-mono">{tenantId}</code>）
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-800/40 rounded-xl border border-slate-700/30 text-[11px] text-slate-500">
-            <Package size={12} className="text-cyan-400" /> 已安装 {installedSkillCount} Skills
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => void loadAssets()}
+            disabled={loading}
+            className="px-3 py-2 rounded-xl bg-slate-800/70 hover:bg-slate-800 text-slate-200 border border-slate-700/50 text-xs flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            刷新资产
+          </button>
+          <button
+            type="button"
+            onClick={() => setSkillModalState({ open: true, editing: null })}
+            className="px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-xs flex items-center gap-1.5"
+          >
+            <Plus size={14} /> 发布 Skill 资产
+          </button>
+          <button
+            type="button"
+            onClick={() => setMcpModalState({ open: true, editing: null })}
+            className="px-3.5 py-2 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 border border-violet-500/30 text-xs flex items-center gap-1.5"
+          >
+            <Plus size={14} /> 发布 MCP 资产
+          </button>
+        </div>
+      </div>
+
+      {/* Explicit Gateway Error State with Retry (Never falls back to static Mock) */}
+      {error && (
+        <div className="rounded-2xl border border-red-500/35 bg-red-500/10 p-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 text-xs text-red-200">
+            <AlertCircle size={18} className="text-red-400 flex-shrink-0" />
+            <div>
+              <div className="font-medium text-red-100">网关资产中心请求失败</div>
+              <div className="text-red-300 mt-0.5">{error}</div>
+            </div>
           </div>
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-800/40 rounded-xl border border-slate-700/30 text-[11px] text-slate-500">
-            <Server size={12} className="text-violet-400" /> 已接入 {connectedMcpCount} MCP
+          <button
+            type="button"
+            onClick={() => void loadAssets()}
+            className="px-3 py-1.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-100 border border-red-500/30 text-xs flex items-center gap-1.5 flex-shrink-0"
+          >
+            <RefreshCw size={12} /> 重试
+          </button>
+        </div>
+      )}
+
+      {/* Real-time Asset Metrics & Security Guarantee Banner */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-3.5">
+        <div className="bg-[#0a1020]/80 border border-slate-800/60 rounded-2xl p-4 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400">
+            <BookOpen size={18} />
+          </div>
+          <div>
+            <div className="text-lg font-mono text-white">
+              {activeSkillsCount}{' '}
+              <span className="text-xs text-slate-500">/ {skills.length}</span>
+            </div>
+            <div className="text-[11px] text-slate-400">活跃 Skills 技能资产</div>
+          </div>
+        </div>
+
+        <div className="bg-[#0a1020]/80 border border-slate-800/60 rounded-2xl p-4 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-violet-500/10 border border-violet-500/25 flex items-center justify-center text-violet-400">
+            <Server size={18} />
+          </div>
+          <div>
+            <div className="text-lg font-mono text-white">
+              {activeMcpCount}{' '}
+              <span className="text-xs text-slate-500">/ {mcpAssets.length}</span>
+            </div>
+            <div className="text-[11px] text-slate-400">活跃 MCP 工具资产</div>
+          </div>
+        </div>
+
+        <div className="bg-[#0a1020]/80 border border-slate-800/60 rounded-2xl p-4 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400">
+            <Code2 size={18} />
+          </div>
+          <div>
+            <div className="text-sm font-mono text-emerald-300">.aifc-runtime/</div>
+            <div className="text-[11px] text-slate-400">
+              按单隔离挂载 · 随 Worktree 销毁零残留
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-[#0a1020]/80 border border-slate-800/60 rounded-2xl p-4 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400">
+            <Shield size={18} />
+          </div>
+          <div>
+            <div className="text-sm font-mono text-amber-300">envRefs Only</div>
+            <div className="text-[11px] text-slate-400">
+              仅存密钥引用名 · 网关强拦截明文密钥
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Ecosystem Overview Banner */}
-      <div className="relative bg-gradient-to-r from-[#0a1020] to-[#0d0f20] border border-slate-800/50 rounded-2xl p-5 overflow-hidden">
-        <div className="absolute -top-24 -right-24 w-48 h-48 bg-violet-500/5 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-16 -left-16 w-32 h-32 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative grid grid-cols-4 gap-5">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-violet-500/10 border border-violet-500/20 flex items-center justify-center">
-              <Package size={18} className="text-violet-400" />
-            </div>
-            <div>
-              <div className="text-xs text-slate-500">ClaWHub 生态</div>
-              <div className="text-lg text-white font-mono">18,000+</div>
-              <div className="text-[10px] text-slate-600">公开 Skills · clawhub.ai</div>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center">
-              <Server size={18} className="text-cyan-400" />
-            </div>
-            <div>
-              <div className="text-xs text-slate-500">MCP 生态</div>
-              <div className="text-lg text-white font-mono">200+</div>
-              <div className="text-[10px] text-slate-600">MCP Servers · Anthropic 标准</div>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
-              <Dna size={18} className="text-emerald-400" />
-            </div>
-            <div>
-              <div className="text-xs text-slate-500">EvoMap 生态</div>
-              <div className="text-lg text-white font-mono">1,500+</div>
-              <div className="text-[10px] text-slate-600">进化基因组 · GEP 协议</div>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center">
-              <Layers size={18} className="text-rose-400" />
-            </div>
-            <div>
-              <div className="text-xs text-slate-500">Agent 框架</div>
-              <div className="text-lg text-white font-mono">850k+</div>
-              <div className="text-[10px] text-slate-600">GitHub Stars · 开源生态</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex items-center gap-1 bg-[#0a1020]/80 p-1 rounded-xl border border-slate-800/40 w-fit">
-        {tabs.map(tab => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
+      {/* Tabs + Filters Toolbar */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-1 bg-[#0a1020] p-1 rounded-xl border border-slate-800/60">
             <button
-              key={tab.id}
-              onClick={() => { setActiveTab(tab.id); setSearchQuery(''); setSourceFilter('all'); setFrameworkCategory('all'); }}
-              className={`relative flex items-center gap-2 px-4 py-2 rounded-lg text-sm transition-all ${
-                isActive ? 'text-white' : 'text-slate-500 hover:text-slate-300'
+              type="button"
+              onClick={() => setActiveTab('skills')}
+              className={`px-4 py-2 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${
+                activeTab === 'skills'
+                  ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                  : 'text-slate-400 hover:text-white'
               }`}
             >
-              {isActive && (
-                <motion.div
-                  layoutId="ecoTab"
-                  className="absolute inset-0 bg-gradient-to-r from-cyan-500/10 to-violet-500/10 rounded-lg border border-cyan-500/15"
-                  transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-                />
-              )}
-              <Icon size={14} className="relative z-10" />
-              <span className="relative z-10">{tab.label}</span>
-              {tab.isNew && (
-                <span className="relative z-10 text-[9px] px-1.5 py-0.5 rounded-full bg-gradient-to-r from-rose-500/20 to-orange-500/20 text-rose-400 border border-rose-500/20">NEW</span>
-              )}
-              <span className={`relative z-10 text-[10px] px-1.5 py-0.5 rounded-full ${isActive ? 'bg-cyan-500/15 text-cyan-400' : 'bg-slate-800/60 text-slate-600'}`}>{tab.count}</span>
+              <BookOpen size={14} />
+              Skills 技能资产
+              <span className="px-1.5 py-0.5 rounded-full bg-slate-900 text-[10px] font-mono">
+                {skills.length}
+              </span>
             </button>
-          );
-        })}
-      </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('mcp')}
+              className={`px-4 py-2 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${
+                activeTab === 'mcp'
+                  ? 'bg-violet-500/15 text-violet-300 border border-violet-500/30'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Server size={14} />
+              MCP 工具资产
+              <span className="px-1.5 py-0.5 rounded-full bg-slate-900 text-[10px] font-mono">
+                {mcpAssets.length}
+              </span>
+            </button>
+          </div>
 
-      {/* Search + Filters */}
-      <div className="flex items-center gap-3">
-        <div className="flex-1 relative">
-          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-600" />
-          <input
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            placeholder={activeTab === 'skills' ? '搜索 Skill 名称或能力标签...' : activeTab === 'mcp' ? '搜索 MCP Server...' : activeTab === 'frameworks' ? '搜索 Agent 框架...' : '搜索进化基因组...'}
-            className="w-full bg-[#0a1020]/80 border border-slate-800/50 rounded-xl pl-10 pr-4 py-2.5 text-sm text-slate-200 placeholder:text-slate-700 outline-none focus:border-cyan-500/30 transition-colors"
-          />
+          <div className="flex items-center gap-2 flex-wrap">
+            <select
+              value={visibilityFilter}
+              onChange={(e) =>
+                setVisibilityFilter(e.target.value as AssetVisibility | 'all')
+              }
+              className="bg-[#0a1020] border border-slate-800/70 rounded-xl px-3 py-2 text-xs text-slate-200 outline-none"
+            >
+              <option value="all">全部可见性</option>
+              <option value="tenant">租户私有 (tenant)</option>
+              <option value="team">团队共享 (team)</option>
+              <option value="public">全局公开 (public)</option>
+            </select>
+
+            <select
+              value={statusFilter}
+              onChange={(e) =>
+                setStatusFilter(e.target.value as AssetStatus | 'all')
+              }
+              className="bg-[#0a1020] border border-slate-800/70 rounded-xl px-3 py-2 text-xs text-slate-200 outline-none"
+            >
+              <option value="all">全部状态</option>
+              <option value="active">仅活跃 (active)</option>
+              <option value="deprecated">已停用 (deprecated)</option>
+            </select>
+          </div>
         </div>
 
-        {activeTab === 'skills' && (
-          <div className="flex items-center gap-1 bg-[#0a1020]/80 border border-slate-800/50 rounded-xl p-1">
-            {sourceFilters.map(f => (
-              <button
-                key={f.value}
-                onClick={() => setSourceFilter(f.value)}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] transition-all ${
-                  sourceFilter === f.value
-                    ? 'bg-slate-800/80 text-slate-200'
-                    : 'text-slate-600 hover:text-slate-400'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
+        {/* Search & Tag Filter Bar */}
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex-1 min-w-[240px] relative">
+            <Search
+              size={14}
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500"
+            />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                activeTab === 'skills'
+                  ? '按名称、命名空间或描述搜索 Skill 技能资产...'
+                  : '按名称、命名空间或描述搜索 MCP 工具资产...'
+              }
+              className="w-full bg-[#0a1020] border border-slate-800/70 rounded-xl pl-9 pr-4 py-2 text-xs text-slate-100 placeholder:text-slate-600 outline-none focus:border-cyan-500/40"
+            />
           </div>
-        )}
 
-        {activeTab === 'mcp' && (
-          <button
-            onClick={() => setShowCustomMcp(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2.5 bg-violet-500/10 border border-violet-500/20 text-violet-400 rounded-xl text-xs hover:bg-violet-500/15 hover:border-violet-400/30 transition-all"
-          >
-            <Plus size={13} /> 自定义 MCP
-          </button>
-        )}
-
-        {activeTab === 'frameworks' && (
-          <div className="flex items-center gap-1 bg-[#0a1020]/80 border border-slate-800/50 rounded-xl p-1">
-            {([
-              { value: 'all' as const, label: '全部' },
-              { value: 'framework' as const, label: '框架' },
-              { value: 'platform' as const, label: '平台' },
-              { value: 'protocol' as const, label: '协议' },
-              { value: 'toolkit' as const, label: '工具集' },
-            ]).map(f => (
+          <div className="relative min-w-[180px]">
+            <Tag
+              size={13}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+            />
+            <input
+              value={selectedTag}
+              onChange={(e) => setSelectedTag(e.target.value)}
+              placeholder="按标签 tag 精确筛选..."
+              className="w-full bg-[#0a1020] border border-slate-800/70 rounded-xl pl-8 pr-7 py-2 text-xs text-slate-100 placeholder:text-slate-600 font-mono outline-none focus:border-cyan-500/40"
+            />
+            {selectedTag && (
               <button
-                key={f.value}
-                onClick={() => setFrameworkCategory(f.value)}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] transition-all ${
-                  frameworkCategory === f.value
-                    ? 'bg-slate-800/80 text-slate-200'
-                    : 'text-slate-600 hover:text-slate-400'
-                }`}
+                type="button"
+                onClick={() => setSelectedTag('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white"
+                title="清除标签筛选"
               >
-                {f.label}
+                <X size={12} />
               </button>
-            ))}
+            )}
+          </div>
+        </div>
+
+        {availableTags.length > 0 && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[11px] text-slate-500">快捷标签:</span>
+            {availableTags.map((tag) => {
+              const active = selectedTag === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setSelectedTag(active ? '' : tag)}
+                  className={`text-[10px] px-2.5 py-0.5 rounded-full border transition-colors font-mono ${
+                    active
+                      ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
+                      : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:text-slate-200'
+                  }`}
+                >
+                  #{tag}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* Content */}
-      <AnimatePresence mode="wait">
-        {activeTab === 'skills' && (
-          <motion.div
-            key="skills"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="space-y-6"
+      {/* Asset List Content */}
+      {loading && skills.length === 0 && mcpAssets.length === 0 ? (
+        <div className="text-center py-16 text-slate-400 text-sm">
+          正在从网关读取企业级持久化资产注册表...
+        </div>
+      ) : activeTab === 'skills' ? (
+        skills.length === 0 ? (
+          <div className="bg-[#0a1020]/60 border border-slate-800/60 rounded-2xl py-14 px-6 text-center space-y-3">
+            <BookOpen size={32} className="text-slate-600 mx-auto" />
+            <div className="text-sm text-slate-300">
+              当前筛选条件下暂无已注册的 Skill 技能资产
+            </div>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              点击右上角「发布 Skill 资产」创建 Markdown 原生工程技能，即可在多智能体协作工作台按单动态挂载。
+            </p>
+            <button
+              type="button"
+              onClick={() => setSkillModalState({ open: true, editing: null })}
+              className="px-4 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-xs inline-flex items-center gap-1.5"
+            >
+              <Plus size={14} /> 新建第一个 Skill 资产
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {skills.map((skill) => (
+              <SkillAssetCard
+                key={skill.id}
+                skill={skill}
+                busy={busyAssetId === skill.id}
+                onToggleStatus={(s) => void handleToggleSkillStatus(s)}
+                onEdit={(s) => setSkillModalState({ open: true, editing: s })}
+                onHardDelete={(s) => void handleHardDeleteSkill(s)}
+                onSelectTag={(t) => setSelectedTag(t)}
+              />
+            ))}
+          </div>
+        )
+      ) : mcpAssets.length === 0 ? (
+        <div className="bg-[#0a1020]/60 border border-slate-800/60 rounded-2xl py-14 px-6 text-center space-y-3">
+          <Server size={32} className="text-slate-600 mx-auto" />
+          <div className="text-sm text-slate-300">
+            当前筛选条件下暂无已注册的 MCP 工具资产
+          </div>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            点击右上角「发布 MCP 资产」登记 stdio / SSE / HTTP 协议的企业级 MCP Server（仅记录环境变量引用名，零明文密钥落盘）。
+          </p>
+          <button
+            type="button"
+            onClick={() => setMcpModalState({ open: true, editing: null })}
+            className="px-4 py-2 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 border border-violet-500/30 text-xs inline-flex items-center gap-1.5"
           >
-            {/* Featured */}
-            {featuredSkills.length > 0 && (
-              <div>
-                <div className="flex items-center gap-2 mb-3">
-                  <Sparkles size={14} className="text-amber-400" />
-                  <span className="text-xs text-slate-400">精选推荐</span>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {featuredSkills.map(s => <SkillCard key={s.id} skill={s} />)}
-                </div>
-              </div>
-            )}
+            <Plus size={14} /> 新建第一个 MCP 资产
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {mcpAssets.map((asset) => (
+            <McpAssetCard
+              key={asset.id}
+              asset={asset}
+              busy={busyAssetId === asset.id}
+              onToggleStatus={(a) => void handleToggleMcpStatus(a)}
+              onEdit={(a) => setMcpModalState({ open: true, editing: a })}
+              onHardDelete={(a) => void handleHardDeleteMcp(a)}
+              onSelectTag={(t) => setSelectedTag(t)}
+            />
+          ))}
+        </div>
+      )}
 
-            {/* All Skills */}
-            {otherSkills.length > 0 && (
-              <div>
-                <div className="flex items-center gap-2 mb-3">
-                  <Filter size={14} className="text-slate-600" />
-                  <span className="text-xs text-slate-400">全部 Skill ({otherSkills.length})</span>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {otherSkills.map(s => <SkillCard key={s.id} skill={s} />)}
-                </div>
-              </div>
-            )}
-
-            {filteredSkills.length === 0 && (
-              <div className="text-center py-16 text-slate-600 text-sm">
-                没有找到匹配的 Skill
-              </div>
-            )}
-          </motion.div>
-        )}
-
-        {activeTab === 'mcp' && (
-          <motion.div
-            key="mcp"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="space-y-6"
-          >
-            {/* Description */}
-            <div className="flex items-center gap-3 bg-[#0a1020]/60 border border-slate-800/40 rounded-xl px-4 py-3">
-              <Server size={14} className="text-cyan-400 flex-shrink-0" />
-              <span className="text-xs text-slate-500">
-                通过 <span className="text-violet-400">mcporter</span> 一键接入任意 MCP Server 作为 AI 助手工具。MCP (Model Context Protocol) 是 Anthropic 发起的开放标准，连接 GitHub、Slack、数据库等外部数据源。
-              </span>
-            </div>
-
-            {/* Featured */}
-            <div>
-              <div className="flex items-center gap-2 mb-3">
-                <Sparkles size={14} className="text-amber-400" />
-                <span className="text-xs text-slate-400">官方精选</span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {filteredMcp.filter(s => s.featured).map(s => <McpCard key={s.id} server={s} />)}
-              </div>
-            </div>
-
-            {/* More */}
-            {filteredMcp.filter(s => !s.featured).length > 0 && (
-              <div>
-                <div className="flex items-center gap-2 mb-3">
-                  <Wrench size={14} className="text-slate-600" />
-                  <span className="text-xs text-slate-400">更多 MCP Server</span>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {filteredMcp.filter(s => !s.featured).map(s => <McpCard key={s.id} server={s} />)}
-                </div>
-              </div>
-            )}
-          </motion.div>
-        )}
-
-        {activeTab === 'evomap' && (
-          <motion.div
-            key="evomap"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="space-y-6"
-          >
-            {/* Description */}
-            <div className="flex items-center gap-3 bg-[#0a1020]/60 border border-slate-800/40 rounded-xl px-4 py-3">
-              <Dna size={14} className="text-emerald-400 flex-shrink-0" />
-              <span className="text-xs text-slate-500">
-                <span className="text-emerald-400">EvoMap</span> 通过 <span className="text-emerald-400">Genome Evolution Protocol (GEP)</span> 让 AI 助手在不同模型和部署环境间共享、验证和继承经验能力。协作完成的任务经验会被编码为 GEP Genome，在 Evolution Sandbox 验证后发布到 EvoMap Marketplace。
-              </span>
-            </div>
-
-            {/* Genome stats */}
-            <div className="grid grid-cols-4 gap-3">
-              {[
-                { label: '已编码 Genome', value: evomapGenomes.length, color: 'text-emerald-400', icon: Dna },
-                { label: '总继承次数', value: evomapGenomes.reduce((s, g) => s + g.inheritedByCount, 0), color: 'text-cyan-400', icon: GitBranch },
-                { label: '已发布', value: evomapGenomes.filter(g => g.isPublished).length, color: 'text-violet-400', icon: ArrowUpRight },
-                { label: '平均成功率', value: `${(evomapGenomes.flatMap(g => g.capabilities).reduce((s, c) => s + c.successRate, 0) / evomapGenomes.flatMap(g => g.capabilities).length).toFixed(1)}%`, color: 'text-amber-400', icon: TrendingUp },
-              ].map(stat => (
-                <div key={stat.label} className="bg-[#0a1020]/80 border border-slate-800/50 rounded-xl p-3.5 flex items-center gap-3">
-                  <div className={`w-9 h-9 rounded-lg bg-slate-800/60 flex items-center justify-center ${stat.color}`}>
-                    <stat.icon size={16} />
-                  </div>
-                  <div>
-                    <div className={`text-lg font-mono ${stat.color}`}>{stat.value}</div>
-                    <div className="text-[10px] text-slate-600">{stat.label}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Genomes */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {evomapGenomes.map(g => <GenomeCard key={g.id} genome={g} />)}
-            </div>
-          </motion.div>
-        )}
-
-        {activeTab === 'frameworks' && (
-          <motion.div
-            key="frameworks"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="space-y-6"
-          >
-            {/* Description */}
-            <div className="flex items-center gap-3 bg-[#0a1020]/60 border border-slate-800/40 rounded-xl px-4 py-3">
-              <Layers size={14} className="text-rose-400 flex-shrink-0" />
-              <span className="text-xs text-slate-500">
-                精选 GitHub 上最热门的 <span className="text-rose-400">AI Agent 开源框架</span>，涵盖多 Agent 协作框架、LLM 应用平台、Agent 互操作协议和工具集成套件。可通过 ClaWHub Skill 或 MCP Server 快速接入。
-              </span>
-            </div>
-
-            {/* Stats banner */}
-            <div className="grid grid-cols-4 gap-3">
-              {[
-                { label: '收录框架', value: agentFrameworks.length, color: 'text-rose-400', icon: Layers },
-                { label: '总 Stars', value: `${(agentFrameworks.reduce((s, f) => s + f.stars, 0) / 1000).toFixed(0)}k`, color: 'text-amber-400', icon: Star },
-                { label: 'Trending', value: agentFrameworks.filter(f => f.trending).length, color: 'text-emerald-400', icon: Flame },
-                { label: '总 Forks', value: `${(agentFrameworks.reduce((s, f) => s + f.forks, 0) / 1000).toFixed(0)}k`, color: 'text-cyan-400', icon: GitFork },
-              ].map(stat => (
-                <div key={stat.label} className="bg-[#0a1020]/80 border border-slate-800/50 rounded-xl p-3.5 flex items-center gap-3">
-                  <div className={`w-9 h-9 rounded-lg bg-slate-800/60 flex items-center justify-center ${stat.color}`}>
-                    <stat.icon size={16} />
-                  </div>
-                  <div>
-                    <div className={`text-lg font-mono ${stat.color}`}>{stat.value}</div>
-                    <div className="text-[10px] text-slate-600">{stat.label}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Trending */}
-            {filteredFrameworks.filter(f => f.trending).length > 0 && (
-              <div>
-                <div className="flex items-center gap-2 mb-3">
-                  <Flame size={14} className="text-rose-400" />
-                  <span className="text-xs text-slate-400">Trending 热门 ({filteredFrameworks.filter(f => f.trending).length})</span>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {filteredFrameworks.filter(f => f.trending).map(fw => <FrameworkCard key={fw.id} fw={fw} />)}
-                </div>
-              </div>
-            )}
-
-            {/* Others */}
-            {filteredFrameworks.filter(f => !f.trending).length > 0 && (
-              <div>
-                <div className="flex items-center gap-2 mb-3">
-                  <Filter size={14} className="text-slate-600" />
-                  <span className="text-xs text-slate-400">更多框架 ({filteredFrameworks.filter(f => !f.trending).length})</span>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {filteredFrameworks.filter(f => !f.trending).map(fw => <FrameworkCard key={fw.id} fw={fw} />)}
-                </div>
-              </div>
-            )}
-
-            {filteredFrameworks.length === 0 && (
-              <div className="text-center py-16 text-slate-600 text-sm">
-                没有找到匹配的 Agent 框架
-              </div>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Custom MCP Modal */}
-      <AnimatePresence>
-        {showCustomMcp && <CustomMcpModal onClose={() => setShowCustomMcp(false)} />}
-      </AnimatePresence>
+      {/* Modals */}
+      {skillModalState.open && (
+        <SkillAssetFormModal
+          initial={skillModalState.editing}
+          onClose={() => setSkillModalState({ open: false, editing: null })}
+          onSaved={loadAssets}
+        />
+      )}
+      {mcpModalState.open && (
+        <McpAssetFormModal
+          initial={mcpModalState.editing}
+          onClose={() => setMcpModalState({ open: false, editing: null })}
+          onSaved={loadAssets}
+        />
+      )}
     </div>
   );
 }
