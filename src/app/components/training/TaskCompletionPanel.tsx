@@ -1,15 +1,20 @@
 import { useState, useEffect } from 'react';
-import { Zap, GitBranch, Wrench, Send, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Zap, GitBranch, Wrench, Send, AlertTriangle, RefreshCw, BookOpen, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { toast } from 'sonner';
 import { tasks, workspaceList } from '../../data/mockData';
+import type { TrainingExperienceCase } from '../../api/experiences';
 import { analyzeTask, generateTaskChain, getTrainingProgress, updateTrainingProgress } from '../../api/training';
 
-type Props = { assistantId: string };
+type Props = {
+  assistantId: string;
+  injectedDrill?: { nonce: number; item: TrainingExperienceCase } | null;
+};
 
-export function TaskCompletionPanel({ assistantId }: Props) {
+export function TaskCompletionPanel({ assistantId, injectedDrill }: Props) {
   const [taskDescription, setTaskDescription] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [activeDrillCase, setActiveDrillCase] = useState<TrainingExperienceCase | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [chainLoading, setChainLoading] = useState(false);
   const [analyzeResult, setAnalyzeResult] = useState<{
@@ -33,6 +38,22 @@ export function TaskCompletionPanel({ assistantId }: Props) {
         setActionError(msg);
       });
   }, [assistantId]);
+
+  useEffect(() => {
+    if (!injectedDrill?.item) return;
+    const item = injectedDrill.item;
+    const pitfallsBlock =
+      item.expectedPitfallsToAvoid?.length > 0
+        ? `\n\n必须规避的历史踩坑项：\n${item.expectedPitfallsToAvoid
+            .map((p, idx) => `${idx + 1}. ${p}`)
+            .join('\n')}`
+        : '';
+    setActiveDrillCase(item);
+    setSelectedTaskId(null);
+    setAnalyzeResult(null);
+    setChainResult(null);
+    setTaskDescription(`${item.scenarioPrompt}${pitfallsBlock}`);
+  }, [injectedDrill]);
 
   const assistantTaskIds = new Set(workspaceList.map((w) => w.taskId));
   const assistantTasks = tasks.filter((t) => assistantTaskIds.has(t.id));
@@ -148,6 +169,25 @@ export function TaskCompletionPanel({ assistantId }: Props) {
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {activeDrillCase && (
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-emerald-300 font-medium flex items-center gap-1.5">
+                    <BookOpen size={13} /> 已载入实战防坑演练题：{activeDrillCase.title}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveDrillCase(null)}
+                    className="text-slate-500 hover:text-white"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="text-slate-400 text-[11px]">
+                  参考解法：{activeDrillCase.referenceSolution}
+                </div>
+              </div>
+            )}
             {actionError && (
               <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 flex items-center justify-between text-xs text-red-300">
                 <span className="flex items-center gap-2">

@@ -24,6 +24,8 @@ export type WsHubEventName =
   | "orchestration.wakeup"
   | "orchestration.rework_triggered"
   | "orchestration.preempted"
+  | "experience.distilled"
+  | "experience.injected"
   | "task.created"
   | "task.updated"
   | "task.claimed"

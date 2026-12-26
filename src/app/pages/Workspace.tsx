@@ -26,6 +26,8 @@ import {
   Puzzle,
   Zap,
   X,
+  Flame,
+  ExternalLink,
 } from 'lucide-react';
 import {
   cleanupWorkerDispatch,
@@ -56,6 +58,7 @@ import {
   type OrchestrationMailType,
   type OrchestrationRunSnapshot,
   type WorktreeIsolationMode,
+  type WorktreeLeaseStatus,
 } from '../api/orchestration';
 import {
   listMcpAssets,
@@ -63,6 +66,12 @@ import {
   type McpAsset,
   type SkillAsset,
 } from '../api/assets';
+import {
+  getExperience,
+  listExperiences,
+  subscribeExperienceDistilled,
+  type ExperienceEntry,
+} from '../api/experiences';
 import { wsHub } from '../api/ws-hub';
 import { useAuth } from '../context/AuthContext';
 
@@ -94,6 +103,28 @@ const PRIORITY_OPTIONS: Array<{ value: DispatchPriority; label: string }> = [
 
 const MAX_LOG_CHUNKS_PER_DISPATCH = 500;
 
+const WORKTREE_LEASE_BADGES: Record<
+  WorktreeLeaseStatus,
+  { label: string; className: string }
+> = {
+  active: {
+    label: '工作树活跃',
+    className: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
+  },
+  merged_cleaned: {
+    label: '已合入并清理',
+    className: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  },
+  cleaned_unmerged: {
+    label: '已验证清理（未自动合入）',
+    className: 'bg-indigo-500/20 text-indigo-200 border-indigo-400/40',
+  },
+  abandoned_cleaned: {
+    label: '已放弃并清理',
+    className: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  },
+};
+
 export function Workspace() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const navigate = useNavigate();
@@ -104,6 +135,13 @@ export function Workspace() {
   const [activeMcpAssets, setActiveMcpAssets] = useState<McpAsset[]>([]);
   const [activeSkillAssets, setActiveSkillAssets] = useState<SkillAsset[]>([]);
   const [assetsError, setAssetsError] = useState<string | null>(null);
+  const [experiencesById, setExperiencesById] = useState<
+    Record<string, ExperienceEntry>
+  >({});
+  const [inspectModal, setInspectModal] = useState<{
+    heading: string;
+    ids: string[];
+  } | null>(null);
   const [memoryLedger, setMemoryLedger] = useState<MemoryLedgerPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -197,6 +235,44 @@ export function Workspace() {
     }
   }, []);
 
+  const loadExperiencesIndex = useCallback(async () => {
+    try {
+      const res = await listExperiences({ limit: 100 });
+      setExperiencesById((prev) => {
+        const next = { ...prev };
+        for (const item of res.items) {
+          next[item.id] = item;
+        }
+        return next;
+      });
+    } catch {
+      // Explicit errors are surfaced when user opens experience inspector
+    }
+  }, []);
+
+  const openExperienceInspector = useCallback(
+    async (ids: string[], heading: string) => {
+      const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+      if (uniqueIds.length === 0) return;
+      setInspectModal({ heading, ids: uniqueIds });
+      const missingIds = uniqueIds.filter((id) => !experiencesById[id]);
+      if (missingIds.length === 0) return;
+      const fetched = await Promise.allSettled(
+        missingIds.map((id) => getExperience(id)),
+      );
+      setExperiencesById((prev) => {
+        const next = { ...prev };
+        for (const r of fetched) {
+          if (r.status === 'fulfilled' && r.value?.id) {
+            next[r.value.id] = r.value;
+          }
+        }
+        return next;
+      });
+    },
+    [experiencesById],
+  );
+
   /**
    * 仅依赖 `workspaceId`（严禁依赖 `targetDispatchId`），
    * 防止切换 Worker 时重建回调引起重复断连重连 WS。
@@ -242,7 +318,8 @@ export function Workspace() {
     void loadWorkspace();
     void loadNodes();
     void loadActiveAssets();
-  }, [loadWorkspace, loadNodes, loadActiveAssets]);
+    void loadExperiencesIndex();
+  }, [loadWorkspace, loadNodes, loadActiveAssets, loadExperiencesIndex]);
 
   // 单例 WS Hub 订阅：编排更新、自动返修、零打扰抢占、节点遥测更新、实时流式终端日志
   useEffect(() => {
@@ -320,6 +397,22 @@ export function Workspace() {
       setTargetDispatchId((prev) => prev || logChunk.dispatchId);
     });
 
+    const unsubExpDistilled = subscribeExperienceDistilled((ev) => {
+      const entry = ev.entry;
+      const expId = entry?.id ?? ev.experienceId ?? ev.id ?? '';
+      const expTitle = entry?.title ?? ev.title ?? (expId || '新防坑经验');
+      const isRework = Boolean(entry?.reworkRecovered ?? ev.reworkRecovered);
+      const msg = `结项自动蒸馏防坑经验入库${isRework ? ' (返修收敛高价值案例)' : ''}: ${expTitle}`;
+      setActionNotice(msg);
+      toast.success(msg);
+      if (entry?.id) {
+        setExperiencesById((prev) => ({ ...prev, [entry.id]: entry }));
+      } else {
+        void loadExperiencesIndex();
+      }
+      void loadWorkspace();
+    });
+
     return () => {
       unsubConn();
       unsubOrch();
@@ -327,8 +420,9 @@ export function Workspace() {
       unsubPreempt();
       unsubNode();
       unsubLogs();
+      unsubExpDistilled();
     };
-  }, [loadWorkspace, loadNodes]);
+  }, [loadWorkspace, loadNodes, loadExperiencesIndex]);
 
   const activeLogDispatchId =
     targetDispatchId ||
@@ -1123,6 +1217,9 @@ export function Workspace() {
             const mountedTaskAssetCount =
               (task.mountedAssetIds?.mcpIds?.length ?? 0) +
               (task.mountedAssetIds?.skillIds?.length ?? 0);
+            const taskInjectedExpIds = task.injectedExperienceIds ?? [];
+            const taskDistilledExpId =
+              task.distilledExperienceId ?? task.receipt?.distilledExperienceId;
 
             return (
               <div
@@ -1198,6 +1295,36 @@ export function Workspace() {
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300">
                         资产×{mountedTaskAssetCount}
                       </span>
+                    )}
+                    {taskInjectedExpIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void openExperienceInspector(
+                            taskInjectedExpIds,
+                            `任务 ${task.taskId} 前置注入的历史防坑经验`,
+                          )
+                        }
+                        className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 flex items-center gap-0.5"
+                        title="点击查看派单前自动召回并注入 .aifc-runtime/EXPERIENCE.md 的防坑经验"
+                      >
+                        <BookOpen size={9} /> 防坑经验×{taskInjectedExpIds.length}
+                      </button>
+                    )}
+                    {taskDistilledExpId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void openExperienceInspector(
+                            [taskDistilledExpId],
+                            `任务 ${task.taskId} 结项自动蒸馏防坑经验`,
+                          )
+                        }
+                        className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/35 flex items-center gap-0.5"
+                        title={`结项自动蒸馏经验 ID: ${taskDistilledExpId}（点击查看详情）`}
+                      >
+                        <Flame size={9} /> 已蒸馏经验
+                      </button>
                     )}
                   </div>
                 </div>
@@ -1496,6 +1623,20 @@ export function Workspace() {
                   const taskReworkCount = relatedTask?.reworkCount ?? 0;
                   const mountedMcpList = d.mountedAssetIds?.mcpIds ?? [];
                   const mountedSkillList = d.mountedAssetIds?.skillIds ?? [];
+                  const dispatchInjectedExpIds =
+                    d.injectedExperienceIds ??
+                    relatedTask?.injectedExperienceIds ??
+                    [];
+                  const dispatchDistilledExpId =
+                    d.distilledExperienceId ??
+                    realReceipt?.distilledExperienceId ??
+                    relatedTask?.distilledExperienceId;
+                  const leaseBadge =
+                    WORKTREE_LEASE_BADGES[d.worktreeLease.status] ?? {
+                      label: d.worktreeLease.status,
+                      className:
+                        'bg-slate-800 text-slate-300 border-slate-700/60',
+                    };
 
                   return (
                     <div
@@ -1587,17 +1728,15 @@ export function Workspace() {
                           宿主: {d.nodeId || d.worktreeLease.hostLabel} (
                           {d.worktreeLease.mode})
                         </div>
-                        <div>
-                          租约状态:{' '}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span>租约状态:</span>
                           <span
-                            className={
-                              d.worktreeLease.status === 'merged_cleaned' ||
-                              d.worktreeLease.status === 'abandoned_cleaned'
-                                ? 'text-emerald-400'
-                                : 'text-amber-300'
-                            }
+                            className={`px-2 py-0.5 rounded-full border text-[10px] font-sans ${leaseBadge.className}`}
                           >
-                            {d.worktreeLease.status}
+                            {leaseBadge.label}
+                          </span>
+                          <span className="text-[10px] text-slate-500">
+                            ({d.worktreeLease.status})
                           </span>
                           {d.followUpCount > 0 &&
                             ` · 原址复活 #${d.followUpCount}`}
@@ -1623,6 +1762,59 @@ export function Workspace() {
                                 Skill:{id}
                               </span>
                             ))}
+                          </div>
+                        )}
+                        {dispatchInjectedExpIds.length > 0 && (
+                          <div className="pt-1 text-emerald-300 flex items-center gap-1.5 flex-wrap">
+                            <BookOpen size={11} />
+                            <span>EXPERIENCE.md 前置防坑注入:</span>
+                            {dispatchInjectedExpIds.map((expId) => {
+                              const exp = experiencesById[expId];
+                              return (
+                                <button
+                                  key={expId}
+                                  type="button"
+                                  onClick={() =>
+                                    void openExperienceInspector(
+                                      [expId],
+                                      `Dispatch ${d.dispatchId} 前置注入防坑经验`,
+                                    )
+                                  }
+                                  className="px-1.5 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-200 text-[10px] flex items-center gap-1"
+                                  title={
+                                    exp
+                                      ? `${exp.title}（累计命中 ${exp.hitCount} 次）`
+                                      : `点击查看防坑经验 ${expId}`
+                                  }
+                                >
+                                  <span>
+                                    {exp ? `${expId} · ${exp.title}` : expId}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {dispatchDistilledExpId && (
+                          <div className="pt-1 text-amber-300 flex items-center gap-1.5 flex-wrap">
+                            <Flame size={11} />
+                            <span>结项自动蒸馏经验:</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void openExperienceInspector(
+                                  [dispatchDistilledExpId],
+                                  `结项自动蒸馏防坑经验 (${dispatchDistilledExpId})`,
+                                )
+                              }
+                              className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 text-[10px] flex items-center gap-1"
+                            >
+                              <span>
+                                {experiencesById[dispatchDistilledExpId]
+                                  ? `${dispatchDistilledExpId} · ${experiencesById[dispatchDistilledExpId].title}`
+                                  : dispatchDistilledExpId}
+                              </span>
+                            </button>
                           </div>
                         )}
                       </div>
@@ -2016,6 +2208,115 @@ export function Workspace() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Injected / Distilled Anti-Pitfall Experience Inspector Modal */}
+      {inspectModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setInspectModal(null)}
+        >
+          <div
+            className="bg-[#0a1020] border border-emerald-500/35 rounded-2xl w-full max-w-2xl p-6 shadow-2xl space-y-4 max-h-[88vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-white font-medium text-sm">
+                <BookOpen size={16} className="text-emerald-400" />
+                <span>{inspectModal.heading}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectModal(null)}
+                className="text-slate-500 hover:text-white"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              {inspectModal.ids.map((id) => {
+                const entry = experiencesById[id];
+                return (
+                  <div
+                    key={id}
+                    className="rounded-xl border border-slate-800 bg-slate-950/80 p-4 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-cyan-300">
+                          {id}
+                        </span>
+                        {entry?.reworkRecovered && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-500/35 flex items-center gap-1">
+                            <Flame size={10} /> 返修收敛案例
+                          </span>
+                        )}
+                        {entry && (
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+                            累计命中 {entry.hitCount} 次
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInspectModal(null);
+                          navigate(`/insights?expId=${encodeURIComponent(id)}`);
+                        }}
+                        className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1 text-[11px]"
+                      >
+                        在经验知识库中打开 <ExternalLink size={11} />
+                      </button>
+                    </div>
+
+                    {entry ? (
+                      <>
+                        <div className="text-sm text-white font-medium">
+                          {entry.title}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div className="rounded-lg bg-red-500/5 border border-red-500/20 p-2.5 space-y-1">
+                            <div className="text-[10px] text-red-300 font-medium">
+                              问题根因 (rootCause)
+                            </div>
+                            <div className="text-slate-200 whitespace-pre-wrap leading-relaxed">
+                              {entry.rootCause}
+                            </div>
+                          </div>
+                          <div className="rounded-lg bg-emerald-500/5 border border-emerald-500/20 p-2.5 space-y-1">
+                            <div className="text-[10px] text-emerald-300 font-medium">
+                              标准解法 (solution)
+                            </div>
+                            <div className="text-slate-200 whitespace-pre-wrap leading-relaxed">
+                              {entry.solution}
+                            </div>
+                          </div>
+                        </div>
+                        {entry.pitfalls?.length > 0 && (
+                          <div className="rounded-lg bg-amber-500/5 border border-amber-500/20 p-2.5 space-y-1">
+                            <div className="text-[10px] text-amber-300 font-medium">
+                              防坑注意事项 (pitfalls)
+                            </div>
+                            <ul className="list-disc list-inside text-slate-200 space-y-0.5">
+                              {entry.pitfalls.map((p, idx) => (
+                                <li key={idx}>{p}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="text-slate-400">
+                        正在从网关 `/api/experiences/{id}` 加载经验详情，或该条目已被归档删除。
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router';
-import { MessageSquare, ChevronRight, CheckCircle2, AlertTriangle, RefreshCw } from 'lucide-react';
+import { MessageSquare, ChevronRight, CheckCircle2, AlertTriangle, RefreshCw, BookOpen, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { toast } from 'sonner';
 import { getAssistantConfig } from '../../api/gateway';
+import type { TrainingExperienceCase } from '../../api/experiences';
 import { evaluateChatAbility, getTrainingProgress, sendTrainingChat, updateTrainingProgress } from '../../api/training';
 import { PersonaSkillsForm, type PersonaSkillsValue } from '../assistant-config';
 import { skills } from '../../data/mockData';
@@ -15,12 +16,16 @@ const chatScenarios = [
   { id: 'style', label: '风格一致性', prompt: '在处理技术问题时，你的回答风格是什么？' },
 ];
 
-type Props = { assistantId: string };
+type Props = {
+  assistantId: string;
+  injectedDrill?: { nonce: number; item: TrainingExperienceCase } | null;
+};
 
-export function ChatAbilityPanel({ assistantId }: Props) {
+export function ChatAbilityPanel({ assistantId, injectedDrill }: Props) {
   const navigate = useNavigate();
   const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
   const [currentScenario, setCurrentScenario] = useState(0);
+  const [activeDrillCase, setActiveDrillCase] = useState<TrainingExperienceCase | null>(null);
   const [userInput, setUserInput] = useState('');
   const [evaluating, setEvaluating] = useState(false);
   const [evalResult, setEvalResult] = useState<{ passed: boolean; score: number; suggestions?: string[] } | null>(null);
@@ -67,6 +72,14 @@ export function ChatAbilityPanel({ assistantId }: Props) {
   useEffect(() => {
     void loadPanelData();
   }, [loadPanelData]);
+
+  useEffect(() => {
+    if (!injectedDrill?.item) return;
+    setActiveDrillCase(injectedDrill.item);
+    setMessages([]);
+    setEvalResult(null);
+    setUserInput(injectedDrill.item.scenarioPrompt);
+  }, [injectedDrill]);
 
   const handleSend = async () => {
     const text = userInput.trim();
@@ -150,9 +163,35 @@ export function ChatAbilityPanel({ assistantId }: Props) {
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            <div className="text-xs text-slate-500 italic">
-              场景：{chatScenarios[currentScenario]?.prompt}
-            </div>
+            {activeDrillCase ? (
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-emerald-300 font-medium flex items-center gap-1.5">
+                    <BookOpen size={13} /> 当前实战防坑演练题：{activeDrillCase.title}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveDrillCase(null)}
+                    className="text-slate-500 hover:text-white"
+                    title="退出实战案例模式"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                {activeDrillCase.expectedPitfallsToAvoid?.length > 0 && (
+                  <div className="text-amber-300/90 text-[11px]">
+                    需规避防坑项：{activeDrillCase.expectedPitfallsToAvoid.join('；')}
+                  </div>
+                )}
+                <div className="text-slate-400 text-[11px]">
+                  标准参考解法：{activeDrillCase.referenceSolution}
+                </div>
+              </div>
+            ) : (
+              <div className="text-xs text-slate-500 italic">
+                场景：{chatScenarios[currentScenario]?.prompt}
+              </div>
+            )}
             {messages.map((m, i) => (
               <motion.div
                 key={i}

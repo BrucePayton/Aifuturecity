@@ -15,7 +15,18 @@ export type AgentEffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
 export type DispatchPriority = 'idle' | 'normal' | 'urgent';
 export type WorktreeIsolationMode = 'current' | 'new-child' | 'new-top-level';
 export type HostPlacementTarget = 'local' | 'paired-server' | 'ephemeral-vm';
-export type WorktreeLeaseStatus = 'active' | 'merged_cleaned' | 'abandoned_cleaned';
+export type WorktreeLeaseStatus =
+  | 'active'
+  | 'merged_cleaned'
+  | 'cleaned_unmerged'
+  | 'abandoned_cleaned';
+
+export const WORKTREE_LEASE_STATUSES: readonly WorktreeLeaseStatus[] = [
+  'active',
+  'merged_cleaned',
+  'cleaned_unmerged',
+  'abandoned_cleaned',
+] as const;
 
 // --- P0 & P1 Node Bridge & Execution Node Contracts (`@aifc/protocol/node-bridge`) ---
 
@@ -174,6 +185,7 @@ export type VerificationReceipt = {
   merged?: boolean;
   mergeCommitSha?: string;
   reworkAttempt?: number;
+  distilledExperienceId?: string;
   verifiedAt: number;
 };
 
@@ -193,6 +205,9 @@ export type OrchestrationTask = {
   autoMerge?: boolean;
   autoSchedule?: boolean;
   mountedAssetIds?: MountedAssetIds;
+  injectedExperienceIds?: string[];
+  distilledExperienceId?: string;
+  disableExperienceInjection?: boolean;
   requeueCount?: number;
   priority?: DispatchPriority;
   createdAt: number;
@@ -226,6 +241,9 @@ export type WorkerDispatch = {
   effort: AgentEffortLevel;
   priority?: DispatchPriority;
   mountedAssetIds?: MountedAssetIds;
+  injectedExperienceIds?: string[];
+  distilledExperienceId?: string;
+  disableExperienceInjection?: boolean;
   reworkAttempt?: number;
   worktreeLease: WorktreeLease;
   status: WorkerDispatchStatus;
@@ -305,6 +323,7 @@ export type OrchestrationRun = {
   autoSchedule?: boolean;
   priority?: DispatchPriority;
   mountedAssetIds?: MountedAssetIds;
+  disableExperienceInjection?: boolean;
   createdAt: number;
   updatedAt: number;
 };
@@ -328,6 +347,7 @@ export type OrchestrationPlanRequest = {
   autoSchedule?: boolean;
   priority?: DispatchPriority;
   mountedAssetIds?: MountedAssetIds;
+  disableExperienceInjection?: boolean;
 };
 
 export type OrchestrationPlanResponse = {
@@ -411,6 +431,7 @@ export async function createOrchestrationRun(input: {
   autoSchedule?: boolean;
   priority?: DispatchPriority;
   mountedAssetIds?: MountedAssetIds;
+  disableExperienceInjection?: boolean;
 }): Promise<OrchestrationRunSnapshot> {
   return apiFetch<OrchestrationRunSnapshot>('/api/orchestration/runs', {
     method: 'POST',
@@ -454,6 +475,7 @@ export async function startWorkerDispatch(
     effort?: AgentEffortLevel;
     priority?: DispatchPriority;
     mountedAssetIds?: MountedAssetIds;
+    disableExperienceInjection?: boolean;
     worktreeMode?: WorktreeIsolationMode;
     hostPlacement?: HostPlacementTarget;
     keepOpen?: boolean;
