@@ -1,3 +1,5 @@
+import { getProjectSpace, type ProjectSpace } from '../api/projects';
+import type { VerificationReceipt } from '../api/orchestration';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { toast } from 'sonner';
@@ -125,6 +127,17 @@ const WORKTREE_LEASE_BADGES: Record<
   },
 };
 
+function PublishedBranch({ receipt }: { receipt?: VerificationReceipt }) {
+  if (!receipt?.publishedBranch && !receipt?.prTitle && !receipt?.prBody) return null;
+  return (
+    <div className="text-xs space-y-1 break-words rounded-lg bg-cyan-500/10 p-3">
+      {receipt.publishedBranch && <p className="text-cyan-300">已发布特性分支　<code>{receipt.publishedBranch}</code></p>}
+      {receipt.prTitle && <p className="text-slate-100">PR 草稿标题　{receipt.prTitle}</p>}
+      {receipt.prBody && <p className="text-slate-300 whitespace-pre-wrap">PR 摘要　{receipt.prBody}</p>}
+    </div>
+  );
+}
+
 export function Workspace() {
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const navigate = useNavigate();
@@ -173,6 +186,9 @@ export function Workspace() {
   const [showPlanModal, setShowPlanModal] = useState<boolean>(false);
   const [planning, setPlanning] = useState<boolean>(false);
   const [planGoal, setPlanGoal] = useState<string>('');
+  const [project, setProject] = useState<ProjectSpace>();
+  const [projectError, setProjectError] = useState('');
+  const [publishBranch, setPublishBranch] = useState(false);
   const [planRepoRoot, setPlanRepoRoot] = useState<string>('');
   const [planBaseRef, setPlanBaseRef] = useState<string>('main');
   const [planGateCommand, setPlanGateCommand] = useState<string>(
@@ -321,6 +337,28 @@ export function Workspace() {
     void loadExperiencesIndex();
   }, [loadWorkspace, loadNodes, loadActiveAssets, loadExperiencesIndex]);
 
+  // Only initialize defaults when entering a Run. WS refreshes must preserve local overrides.
+  const runId = snapshot?.run.runId;
+  const projectId = snapshot?.run.projectId;
+  const [projectRevision, setProjectRevision] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setProject(undefined);
+    setProjectError('');
+    if (!projectId) return;
+    const mounted = snapshot?.run.mountedAssetIds;
+    getProjectSpace(projectId).then(({ project }) => {
+      if (!current) return;
+      setProject(project);
+      setDispatchGateCommand('');
+      setSelectedMcpIds(mounted ? mounted.mcpIds ?? [] : project.defaultMcpIds);
+      setSelectedSkillIds(mounted ? mounted.skillIds ?? [] : project.defaultSkillIds);
+    }).catch(err => {
+      if (current) setProjectError(err.message || '项目空间加载失败');
+    });
+    return () => { current = false; };
+  }, [runId, projectId, projectRevision]);
+
   // 单例 WS Hub 订阅：编排更新、自动返修、零打扰抢占、节点遥测更新、实时流式终端日志
   useEffect(() => {
     const unsubConn = wsHub.onConnectionChange((online) => {
@@ -442,6 +480,7 @@ export function Workspace() {
   const selectedNode = nodes.find((n) => n.nodeId === selectedNodeId) ?? null;
 
   const buildMountedAssetIds = (): MountedAssetIds | undefined => {
+    if (project) return { mcpIds: selectedMcpIds, skillIds: selectedSkillIds };
     if (selectedMcpIds.length === 0 && selectedSkillIds.length === 0) {
       return undefined;
     }
@@ -466,6 +505,7 @@ export function Workspace() {
   const openPlanDialog = () => {
     if (!snapshot) return;
     setPlanGoal(snapshot.run.goal || '');
+    setPublishBranch(!!snapshot.run.publishBranch);
     setPlanRepoRoot(
       dispatchRepoRoot.trim() ||
         selectedNode?.repoRoots?.[0] ||
@@ -474,11 +514,11 @@ export function Workspace() {
     );
     setPlanBaseRef(snapshot.run.baseBranch || 'main');
     setPlanGateCommand(
-      dispatchGateCommand.trim() || 'pnpm typecheck && pnpm build',
+      dispatchGateCommand.trim() || (project ? project.defaultGateCommand : 'pnpm typecheck && pnpm build'),
     );
     setPlanAutoRework((snapshot.run.maxReworkAttempts ?? 2) > 0);
     setPlanMaxReworkAttempts(snapshot.run.maxReworkAttempts ?? 2);
-    setPlanAutoMerge(snapshot.run.autoMerge ?? true);
+    setPlanAutoMerge(project ? project.allowAutoMerge && !!snapshot.run.autoMerge : snapshot.run.autoMerge ?? true);
     setPlanAutoSchedule(snapshot.run.autoSchedule ?? true);
     setShowPlanModal(true);
   };
@@ -495,7 +535,9 @@ export function Workspace() {
       setError(null);
       const res = await planOrchestrationRun(snapshot.run.runId, {
         goal: planGoal.trim(),
-        repoRoot: planRepoRoot.trim() || snapshot.run.repository,
+        ...(snapshot.run.projectId
+          ? { projectId: snapshot.run.projectId, publishBranch }
+          : { repoRoot: planRepoRoot.trim() || snapshot.run.repository }),
         baseRef: planBaseRef.trim() || 'main',
         defaultGateCommand: planGateCommand.trim() || undefined,
         autoRework: planAutoRework,
@@ -506,6 +548,7 @@ export function Workspace() {
         mountedAssetIds: buildMountedAssetIds(),
       });
       setSnapshot(res.snapshot);
+      if (project) setDispatchGateCommand(planGateCommand.trim());
       setShowPlanModal(false);
       const msg = `一键自动拆单完成 (${res.plannerSource})：已生成 ${res.plannedTasks.length} 个多阶段 DAG 任务${planAutoSchedule ? ' 并启用闲时自动调度' : ''}`;
       setActionNotice(msg);
@@ -550,10 +593,9 @@ export function Workspace() {
         taskId,
         nodeId: selectedNodeId || undefined,
         command: dispatchCommand.trim() || undefined,
-        repoRoot:
-          dispatchRepoRoot.trim() ||
-          selectedNode?.repoRoots?.[0] ||
-          undefined,
+        repoRoot: snapshot.run.projectId
+          ? undefined
+          : dispatchRepoRoot.trim() || selectedNode?.repoRoots?.[0] || undefined,
         gateCommand: dispatchGateCommand.trim() || undefined,
         agentDialect: selectedDialect,
         priority: selectedPriority,
@@ -659,7 +701,9 @@ export function Workspace() {
       const next = await completeWorkerDispatch(dispatchId, {
         commitSha: trimmedSha,
         gateCommand:
-          dispatchGateCommand.trim() || 'pnpm typecheck && pnpm build',
+          dispatchGateCommand.trim() ||
+          snapshot?.dispatches.find(item => item.dispatchId === dispatchId)?.gateCommand ||
+          project?.defaultGateCommand || 'pnpm typecheck && pnpm build',
         gatePassed: receiptGatePass,
         summary:
           receiptSummary.trim() || '完成隔离 Worktree 执行并通过工程门禁校验',
@@ -721,7 +765,7 @@ export function Workspace() {
         {
           nodeId: selectedNodeId || undefined,
           command: dispatchCommand.trim() || undefined,
-          repoRoot: dispatchRepoRoot.trim() || undefined,
+          repoRoot: snapshot?.run.projectId ? undefined : dispatchRepoRoot.trim() || undefined,
         },
       );
       setSnapshot(res.snapshot);
@@ -773,7 +817,7 @@ export function Workspace() {
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">
             <button
-              onClick={() => navigate('/workspace')}
+              onClick={() => navigate(snapshot.run.projectId ? '/workspace?projectId=' + encodeURIComponent(snapshot.run.projectId) : '/workspace')}
               className="p-2 rounded-xl bg-slate-800/50 text-slate-400 hover:text-white border border-slate-700/40"
               title="返回编排批次列表"
             >
@@ -810,7 +854,14 @@ export function Workspace() {
                 )}
               </h3>
               <div className="text-xs text-slate-400 flex items-center gap-2 mt-0.5 flex-wrap">
-                <span>仓库: {snapshot.run.repository}</span>
+                {snapshot.run.projectId && (
+                  <span className="text-cyan-300">项目空间　{snapshot.run.projectName || project?.name || snapshot.run.projectId}
+                    {snapshot.run.publishBranch ? ' · 已开启特性分支推送' : ' · 未开启推送'}
+                  </span>
+                )}
+                {projectError && <button className="text-red-300" onClick={() => setProjectRevision(n => n + 1)}>{projectError} · 重试</button>}
+                {project?.status === 'archived' && <span className="text-amber-300">项目已归档</span>}
+                <span className="break-all">仓库: {snapshot.run.repoUrl || project?.repoUrl || snapshot.run.repository}</span>
                 <span>·</span>
                 <span className="font-mono text-slate-500">
                   基线: {snapshot.run.baseBranch}
@@ -834,6 +885,7 @@ export function Workspace() {
             {/* Auto-Plan DAG Button (`POST /api/orchestration/runs/:runId/plan`) */}
             <button
               type="button"
+              disabled={!!snapshot.run.projectId && project?.status !== 'active'}
               onClick={openPlanDialog}
               className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-violet-500/20 to-cyan-500/20 hover:from-violet-500/30 hover:to-cyan-500/30 text-cyan-200 border border-cyan-500/35 text-xs font-medium flex items-center gap-1.5"
               title="一键自动拆单生成多阶段 DAG 并配置 Auto-QA 返修与 Auto-Merge"
@@ -1129,7 +1181,8 @@ export function Workspace() {
         {showAdvancedDispatch && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-0.5">
             <input
-              value={dispatchRepoRoot}
+              readOnly={!!snapshot.run.projectId}
+              value={snapshot.run.projectId ? snapshot.run.repoUrl || project?.repoUrl || '' : dispatchRepoRoot}
               onChange={(e) => setDispatchRepoRoot(e.target.value)}
               placeholder={`可选 repoRoot (默认: ${
                 selectedNode?.repoRoots?.[0] || snapshot.run.repository
@@ -1145,7 +1198,7 @@ export function Workspace() {
             <input
               value={dispatchGateCommand}
               onChange={(e) => setDispatchGateCommand(e.target.value)}
-              placeholder="可选 gateCommand (默认: pnpm typecheck && pnpm build)"
+              placeholder={project?.defaultGateCommand || '可选 gateCommand (默认: pnpm typecheck && pnpm build)'}
               className="bg-slate-900/80 border border-slate-700/50 rounded-xl px-3 py-1.5 text-xs text-slate-200 font-mono outline-none focus:border-cyan-500/40"
             />
           </div>
@@ -1274,6 +1327,7 @@ export function Workspace() {
                   {task.title}
                 </div>
 
+                <PublishedBranch receipt={task.receipt} />
                 <div className="text-[11px] text-slate-400 truncate flex items-center justify-between gap-2">
                   <span className="truncate">
                     门禁:{' '}
@@ -1336,7 +1390,7 @@ export function Workspace() {
                       ? task.dependsOn.join(', ')
                       : '无 (入口)'}
                   </span>
-                  {canSpawn && (
+                  {canSpawn && (!snapshot.run.projectId || project?.status === 'active') && (
                     <button
                       onClick={() => void handleStartTask(task.taskId)}
                       className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 flex items-center gap-1 text-[11px] flex-shrink-0"
@@ -1846,6 +1900,7 @@ export function Workspace() {
                           <div className="text-slate-200">
                             {realReceipt.summary}
                           </div>
+                          <PublishedBranch receipt={realReceipt} />
                           {realReceipt.changedFiles?.length > 0 && (
                             <div className="font-mono text-[10px] text-slate-400">
                               变更文件: {realReceipt.changedFiles.join(', ')}
@@ -2103,10 +2158,11 @@ export function Workspace() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className="text-slate-400 mb-1 block">
-                    目标仓库路径 (`repoRoot`) *
+                    {project ? '项目仓库 · ' + project.name : '目标仓库路径 (repoRoot) *'}
                   </label>
                   <input
-                    value={planRepoRoot}
+                    readOnly={!!project}
+                    value={project?.repoUrl ?? planRepoRoot}
                     onChange={(e) => setPlanRepoRoot(e.target.value)}
                     placeholder="/abs/path/to/repository"
                     className="w-full bg-[#060b18] border border-slate-800 rounded-xl px-3 py-2 text-slate-100 font-mono outline-none focus:border-cyan-500/50"
@@ -2167,11 +2223,18 @@ export function Workspace() {
                 <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
                   <input
                     type="checkbox"
+                    disabled={!!project && !project.allowAutoMerge}
                     checked={planAutoMerge}
                     onChange={(e) => setPlanAutoMerge(e.target.checked)}
                   />
                   <span>门禁通过自动合并清零 (`autoMerge`)</span>
                 </label>
+                {project && (
+                  <label className="flex items-center gap-2 text-cyan-300">
+                    <input type="checkbox" checked={publishBranch} onChange={e => setPublishBranch(e.target.checked)} />
+                    自动推送特性分支（{project.publishPrBranchPrefix}…）并生成 PR 草稿
+                  </label>
+                )}
 
                 <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
                   <input

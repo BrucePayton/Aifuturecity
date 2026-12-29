@@ -10,6 +10,7 @@ import { Dashboard } from './pages/Dashboard';
 import { AssistantManage } from './pages/AssistantManage';
 import { AssistantWizard } from './pages/AssistantWizard';
 import { AssistantConfigPage } from './pages/AssistantConfigPage';
+import { ProjectsPage } from './pages/ProjectsPage';
 import { WorkspaceList } from './pages/WorkspaceList';
 import { Workspace } from './pages/Workspace';
 import { Insights } from './pages/Insights';
@@ -38,6 +39,7 @@ export const router = createBrowserRouter([
       { path: 'skill-store', element: <Navigate to="/ecosystem" replace /> },
       { path: 'topup', element: <Navigate to="/dashboard" replace /> },
       { path: 'withdraw', element: <Navigate to="/dashboard" replace /> },
+      { path: 'projects', Component: ProjectsPage, errorElement: <RouteErrorBoundary /> },
       { path: 'workspace', Component: WorkspaceList, errorElement: <RouteErrorBoundary /> },
       { path: 'workspace/:workspaceId', Component: Workspace, errorElement: <RouteErrorBoundary /> },
       { path: 'avatar', element: <Navigate to="/dashboard" replace /> },

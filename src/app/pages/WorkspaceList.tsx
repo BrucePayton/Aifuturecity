@@ -1,5 +1,6 @@
-import { useEffect, useState, useCallback } from 'react';
-import { useNavigate } from 'react-router';
+import { useEffect, useRef, useState, useCallback } from 'react';
+import { useProjectSpaces } from '../hooks/useProjectSpaces';
+import { useNavigate, useSearchParams } from 'react-router';
 import {
   Terminal,
   GitBranch,
@@ -59,23 +60,39 @@ export function WorkspaceList() {
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newGoal, setNewGoal] = useState('');
-  const [showCreate, setShowCreate] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const projectId = params.get('projectId') || '';
+  const showCreate = params.get('create') === '1';
+  const { projects, error: projectError, reload } = useProjectSpaces();
+  const project = projects.find(item => item.projectId === projectId);
+  const [publishBranch, setPublishBranch] = useState(false);
+  const latest = useRef(0);
+
+  function selectProject(id: string, create = showCreate) {
+    setPublishBranch(false);
+    setParams({ ...(id && { projectId: id }), ...(create && { create: '1' }) });
+  }
 
   const loadRuns = useCallback(async () => {
+    const request = ++latest.current;
     try {
       setError(null);
-      const data = await fetchOrchestrationRuns();
+      const data = await fetchOrchestrationRuns(undefined, projectId);
+      if (request !== latest.current) return;
       setRuns(data);
     } catch (err) {
+      if (request !== latest.current) return;
       setError(
         err instanceof Error ? err.message : '无法连接网关 /api/orchestration/runs',
       );
     } finally {
-      setLoading(false);
+      if (request === latest.current) setLoading(false);
     }
-  }, []);
+  }, [projectId]);
 
   useEffect(() => {
+    setRuns([]);
+    setLoading(true);
     void loadRuns();
     const unsub = subscribeOrchestrationEvents(() => {
       void loadRuns();
@@ -84,14 +101,20 @@ export function WorkspaceList() {
   }, [loadRuns]);
 
   const handleCreate = async () => {
-    if (!newTitle.trim()) return;
+    if (!newTitle.trim() || (projectId && project?.status !== 'active')) return;
     setCreating(true);
     try {
       const created = await createOrchestrationRun({
         title: newTitle.trim(),
+        ...(project && {
+          projectId: project.projectId,
+          publishBranch,
+          autoMerge: false,
+          autoSchedule: true,
+        }),
         goal: newGoal.trim() || newTitle.trim(),
       });
-      setShowCreate(false);
+
       setNewTitle('');
       setNewGoal('');
       navigate(`/workspace/${created.run.runId}`);
@@ -132,18 +155,35 @@ export function WorkspaceList() {
 
         <div className="flex items-center gap-2">
           <button
-            onClick={() => void loadRuns()}
+            onClick={() => { reload(); void loadRuns(); }}
             className="text-xs px-3 py-2 bg-slate-800/60 text-slate-300 hover:text-white border border-slate-700/40 rounded-xl flex items-center gap-1.5"
           >
             <RefreshCw size={13} /> 刷新状态
           </button>
           <button
-            onClick={() => setShowCreate((v) => !v)}
+            disabled={creating}
+            onClick={() => selectProject(projectId, !showCreate)}
             className="text-xs px-3.5 py-2 bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 border border-cyan-500/30 rounded-xl flex items-center gap-1.5"
           >
             <Plus size={14} /> 新建 DAG 编排批次
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap gap-3 items-center text-sm text-slate-300">
+        <label>项目空间
+          <select className="ml-3 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2"
+            value={projectId} disabled={creating} onChange={e => selectProject(e.target.value)}>
+            <option value="">{showCreate ? '不绑定项目（本地仓库）' : '全部项目'}</option>
+            {projectId && !project && <option value={projectId}>项目不可用或正在加载</option>}
+            {projects.map(item => (
+              <option key={item.projectId} value={item.projectId} disabled={showCreate && item.status === 'archived'}>
+                {item.name}{item.status === 'archived' && '（已归档）'}
+              </option>
+            ))}
+          </select>
+        </label>
+        {projectError && <button className="text-red-300" onClick={reload}>{projectError} · 重试</button>}
       </div>
 
       {error && (
@@ -168,6 +208,19 @@ export function WorkspaceList() {
           <div className="text-sm text-white font-medium">
             发起新的隔离 Worktree 编排批次 (Orchestration Run)
           </div>
+          {project && (
+            <div className="space-y-2 text-xs text-slate-300 break-all">
+              <p>{project.repoUrl} · {project.defaultBranch}</p>
+              <p>默认门禁　{project.defaultGateCommand || '平台默认'}</p>
+              <p>MCP　{project.defaultMcpIds.join('、') || '无'}　 Skills　{project.defaultSkillIds.join('、') || '无'}</p>
+              {project.status === 'archived' ? <p className="text-amber-300">已归档项目不能新建 Run</p> : (
+                <label className="flex items-center gap-2 text-cyan-300">
+                  <input type="checkbox" checked={publishBranch} onChange={e => setPublishBranch(e.target.checked)} />
+                  门禁通过后自动推送特性分支（{project.publishPrBranchPrefix}…）并生成 PR 草稿
+                </label>
+              )}
+            </div>
+          )}
           <input
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
@@ -183,13 +236,14 @@ export function WorkspaceList() {
           />
           <div className="flex justify-end gap-2">
             <button
-              onClick={() => setShowCreate(false)}
+              disabled={creating}
+              onClick={() => selectProject(projectId, false)}
               className="text-xs px-3 py-1.5 text-slate-400 hover:text-slate-200"
             >
               取消
             </button>
             <button
-              disabled={creating || !newTitle.trim()}
+              disabled={creating || !newTitle.trim() || (!!projectId && project?.status !== 'active')}
               onClick={() => void handleCreate()}
               className="text-xs px-4 py-1.5 bg-cyan-500 text-slate-950 font-medium rounded-xl disabled:opacity-50"
             >
@@ -253,6 +307,11 @@ export function WorkspaceList() {
         </div>
       ) : (
         <div className="space-y-3">
+          {!runs.length && !error && (
+            <p className="py-10 text-center text-sm text-slate-400">
+              {projectId ? '此项目空间暂无协作 Run' : '暂无协作 Run'}
+            </p>
+          )}
           {runs.map((snap, idx) => {
             const badge = statusBadge[snap.run.status];
             const settledCount = snap.tasks.filter(
@@ -283,7 +342,7 @@ export function WorkspaceList() {
                         {badge.label}
                       </span>
                       <span className="text-xs font-mono text-slate-500">
-                        {snap.run.runId} · {snap.run.repository} ({snap.run.baseBranch})
+                        {snap.run.projectName || snap.run.projectId} {snap.run.runId} · {snap.run.repoUrl || snap.run.repository} ({snap.run.baseBranch})
                       </span>
                     </div>
                     <p className="text-xs text-slate-400 truncate">

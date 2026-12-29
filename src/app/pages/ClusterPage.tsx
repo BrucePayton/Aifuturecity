@@ -1,3 +1,5 @@
+import { NodePairingDialog } from '../components/NodePairingDialog';
+import { revokeNodeCredential } from '../api/projects';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { toast } from 'sonner';
 import {
@@ -194,6 +196,7 @@ function getNodeStatusBadge(status: NodeStatus) {
 
 export function ClusterPage() {
   const { tenantId } = useAuth();
+  const [revoking, setRevoking] = useState<string>();
   const [nodes, setNodes] = useState<NodeSummary[]>([]);
   const [availabilityFilter, setAvailabilityFilter] =
     useState<AvailabilityFilter>('all');
@@ -420,6 +423,20 @@ export function ClusterPage() {
     return Math.min(100, Math.round((current / max) * 100));
   };
 
+  async function revoke(nodeId: string) {
+    if (!window.confirm(`确认吊销 ${nodeId} 的凭证并立即下线？该凭证将无法再次连接。`)) return;
+    setRevoking(nodeId);
+    try {
+      await revokeNodeCredential(nodeId);
+      toast.success('节点凭证已吊销');
+      await loadData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '吊销失败');
+    } finally {
+      setRevoking(undefined);
+    }
+  }
+
   const onlineNodes = nodes.filter((n) => n.status !== 'offline');
   const idleReadyNodes = nodes.filter(
     (n) => resolveEffectiveAvailability(n) === 'idle_ready',
@@ -458,6 +475,7 @@ export function ClusterPage() {
         </div>
 
         <div className="flex gap-2 flex-wrap">
+          <NodePairingDialog key={tenantId} />
           <Button
             variant="default"
             onClick={() => void handleTriggerSchedulerTick()}
@@ -970,6 +988,29 @@ export function ClusterPage() {
                               {preemptCount} 次抢占让出
                             </div>
                           </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2 items-center text-xs">
+                          <span>{[node.os || node.capabilities?.os, node.arch || node.capabilities?.arch].filter(Boolean).join(' / ') || '系统未上报'}</span>
+                          {node.capabilities?.supportsEphemeralMirror && (
+                            <Badge className="bg-cyan-500/10 text-cyan-300">按需镜像物化</Badge>
+                          )}
+                          <Button size="sm" variant="ghost" className="ml-auto text-red-400"
+                            disabled={!!revoking || node.credentialRevoked}
+                            onClick={() => void revoke(node.nodeId)}>
+                            {node.credentialRevoked ? '凭证已吊销' : revoking === node.nodeId ? '吊销中…' : '吊销凭证/下线'}
+                          </Button>
+                        </div>
+                        <div className="flex flex-wrap gap-2 text-xs items-center">
+                          已探测 Agent
+                          {node.capabilities?.detectedAgents?.map(agent => (
+                            <Badge key={agent.dialect + agent.binary} variant="outline"
+                              title={agent.binary + (agent.supportsNonInteractive ? ' · 支持非交互' : '')}
+                              className={agent.available ? 'text-emerald-300' : 'text-slate-400'}>
+                              {agent.dialect} {agent.version} {!agent.available && '不可用'}
+                            </Badge>
+                          ))}
+                          {!node.capabilities?.detectedAgents?.length && ' · 暂无记录'}
                         </div>
 
                         {/* Concurrency Slots + Capabilities + Repo Roots */}

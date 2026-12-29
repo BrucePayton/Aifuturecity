@@ -1,4 +1,5 @@
 import { apiFetch } from './client';
+import type { DetectedAgentInfo } from './projects';
 import { wsHub } from './ws-hub';
 import type { MountedAssetIds } from './assets';
 
@@ -78,6 +79,10 @@ export interface NodeIdleTelemetry {
 }
 
 export interface NodeCapabilities {
+  supportsEphemeralMirror?: boolean;
+  detectedAgents?: DetectedAgentInfo[];
+  os?: string;
+  arch?: string;
   dialects: AgentDialectId[];
   supportsWorktree: boolean;
   sandboxBackends: SandboxBackend[];
@@ -89,6 +94,9 @@ export interface NodeSummary {
   tenantId: string;
   hostType: NodeHostType;
   hostname: string;
+  credentialRevoked?: boolean;
+  os?: string;
+  arch?: string;
   status: NodeStatus;
   availability?: NodeAvailability;
   telemetry?: NodeIdleTelemetry;
@@ -184,6 +192,9 @@ export type VerificationReceipt = {
   memoryRuleExtracted?: string;
   merged?: boolean;
   mergeCommitSha?: string;
+  publishedBranch?: string;
+  prTitle?: string;
+  prBody?: string;
   reworkAttempt?: number;
   distilledExperienceId?: string;
   verifiedAt: number;
@@ -307,7 +318,14 @@ export type NeedsYouItem = {
   resolvedAt?: number;
 };
 
-export type OrchestrationRun = {
+type RunProjectOptions = {
+  projectId?: string;
+  projectName?: string;
+  repoUrl?: string;
+  publishBranch?: boolean;
+};
+
+export type OrchestrationRun = RunProjectOptions & {
   runId: string;
   workspaceId: string;
   tenantId?: string;
@@ -336,10 +354,11 @@ export type OrchestrationRunSnapshot = {
   needsYou: NeedsYouItem[];
 };
 
-export type OrchestrationPlanRequest = {
+export type OrchestrationPlanRequest = RunProjectOptions & (
+  | { projectId: string; repoRoot?: string; baseRef?: string }
+  | { projectId?: never; repoRoot: string; baseRef: string }
+) & {
   goal: string;
-  repoRoot: string;
-  baseRef?: string;
   defaultGateCommand?: string;
   autoRework?: boolean;
   maxReworkAttempts?: number;
@@ -405,8 +424,12 @@ export async function fetchExecutionNodes(query?: {
 
 export async function fetchOrchestrationRuns(
   workspaceId?: string,
+  projectId?: string,
 ): Promise<OrchestrationRunSnapshot[]> {
-  const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : '';
+  const query = new URLSearchParams();
+  if (workspaceId) query.set('workspaceId', workspaceId);
+  if (projectId) query.set('projectId', projectId);
+  const qs = query.size ? '?' + query : '';
   const data = await apiFetch<{ runs: OrchestrationRunSnapshot[] }>(
     `/api/orchestration/runs${qs}`,
   );
@@ -423,9 +446,9 @@ export async function fetchOrchestrationRun(
   );
 }
 
-export async function createOrchestrationRun(input: {
+export async function createOrchestrationRun(input: RunProjectOptions & {
   title: string;
-  goal: string;
+  goal?: string;
   repository?: string;
   baseBranch?: string;
   maxReworkAttempts?: number;
