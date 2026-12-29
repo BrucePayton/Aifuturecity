@@ -439,6 +439,7 @@ export function BotsPage() {
                 </div>
                 <div hidden={panel !== 'home'}>
                   <BotHomeEditor
+                    key={home.bot.botId}
                     onDirtyChange={setDirty}
                     initial={home}
                     reload={bots.reload}

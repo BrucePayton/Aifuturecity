@@ -1,3 +1,4 @@
+import { CrystallizeDialog } from '../components/CrystallizeDialog';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
@@ -143,6 +144,7 @@ export function Insights() {
 
   // Manual Create / Edit Experience Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [source, setSource] = useState<ExperienceEntry>();
   const [editingEntry, setEditingEntry] = useState<ExperienceEntry | null>(
     null,
   );
@@ -976,6 +978,13 @@ export function Insights() {
                       </button>
                       <button
                         type="button"
+                        onClick={() => setSource(entry)}
+                        className="px-2.5 py-1 rounded-lg bg-violet-400/15 hover:bg-violet-400/25 text-violet-200 text-xs"
+                      >
+                        结晶为 Skill 资产
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openEditDialog(entry)}
                         className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-800 text-cyan-300 text-xs"
                       >
@@ -1074,6 +1083,7 @@ export function Insights() {
         )}
       </div>
 
+      {source && <CrystallizeDialog entry={source} close={() => setSource(undefined)} />}
       {/* Create / Edit Experience Modal */}
       {showCreateModal && (
         <div

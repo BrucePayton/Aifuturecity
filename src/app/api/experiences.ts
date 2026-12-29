@@ -1,3 +1,4 @@
+import type { AssetVisibility, SkillAsset } from './assets';
 import { apiFetch } from './client';
 import { wsHub } from './ws-hub';
 
@@ -381,5 +382,27 @@ export function subscribeExperienceDistilled(
         onDistilled(payload);
       }
     },
+  );
+}
+
+export interface CrystallizeSkillInput {
+  namespace?: string;
+  name?: string;
+  version?: string;
+  visibility?: AssetVisibility;
+  autoBindBotIds?: string[];
+}
+
+export interface CrystallizeSkillResponse {
+  ok: true;
+  skill: SkillAsset;
+  sourceExperienceId: string;
+  boundBotIds: string[];
+}
+
+export function crystallizeExperienceToSkill(experienceId: string, input: CrystallizeSkillInput = {}) {
+  return apiFetch<CrystallizeSkillResponse>(
+    `/api/experiences/${encodeURIComponent(experienceId)}/crystallize-skill`,
+    { method: 'POST', body: JSON.stringify(input) },
   );
 }

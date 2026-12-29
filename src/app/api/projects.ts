@@ -23,6 +23,7 @@ export interface ProjectSpace {
   contextDocMd: string;
   accessPolicy: ProjectAccessPolicy;
   allowedNodeIds: string[];
+  requireQaReview?: boolean;
   allowAutoMerge: boolean;
   publishPrBranchPrefix: string;
   status: ProjectSpaceStatus;

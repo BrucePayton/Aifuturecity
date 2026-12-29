@@ -1,4 +1,4 @@
-import { apiFetch } from './client';
+import { ApiError, apiFetch } from './client';
 import type { DetectedAgentInfo, GitProviderKind } from './projects';
 import { wsHub } from './ws-hub';
 import type { MountedAssetIds } from './assets';
@@ -212,6 +212,14 @@ export type BotAssignment = {
 };
 
 export type OrchestrationTask = BotAssignment & {
+  parentTaskId?: string;
+  spawnedByDispatchId?: string;
+  nestedDepth?: number;
+  reviewStatus?: TaskReviewStatus;
+  reviewerBotId?: string;
+  reviewerBotAddress?: string;
+  reviewerDispatchId?: string;
+  reviewFeedback?: string;
   taskId: string;
   runId: string;
   title: string;
@@ -250,6 +258,9 @@ export type WorkerLivenessState =
   | 'unverifiable';
 
 export type WorkerDispatch = BotAssignment & {
+  parentDispatchId?: string;
+  nestedDepth?: number;
+  capabilityManifest?: EffectiveCapabilityManifest;
   dispatchId: string;
   runId: string;
   taskId: string;
@@ -285,7 +296,9 @@ export type OrchestrationMailType =
   | 'reply'
   | 'handoff'
   | 'escalation'
-  | 'worker_done';
+  | 'worker_done'
+  | 'review_request'
+  | 'review_verdict';
 
 export type OrchestrationMail = {
   mailId: string;
@@ -568,15 +581,25 @@ export async function replyToOrchestrationMail(
 export async function sendOrchestrationMail(input: {
   runId: string;
   dispatchId?: string;
+  from?: string;
   to?: string;
   type: OrchestrationMailType;
   subject?: string;
   body: string;
-}): Promise<{ mail: OrchestrationMail; snapshot: OrchestrationRunSnapshot }> {
-  return apiFetch('/api/orchestration/mail', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
+  replyToMailId?: string;
+}): Promise<{ ok: true; mail: OrchestrationMail; snapshot: OrchestrationRunSnapshot }> {
+  const { runId, ...mail } = input;
+  try {
+    return await apiFetch(`/api/orchestration/runs/${encodeURIComponent(runId)}/mail`, {
+      method: 'POST',
+      body: JSON.stringify(mail),
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409 && error.code === 'HOLD_ACTIVE_REPLY_REQUIRED') {
+      throw new ApiError(error.status, error.code, '目标正处于 24h 问题挂起等待中，请直接点击回复该问题而非发送普通状态', error.details);
+    }
+    throw error;
+  }
 }
 
 export async function completeWorkerDispatch(
@@ -748,4 +771,103 @@ export async function fetchOrchestrationQueue(params: {
   });
   if (!Array.isArray(data?.items) || !data.stats) throw new Error('编排队列响应格式错误');
   return data;
+}
+
+export const NESTED_SUBAGENT_MAX_DEPTH = 2 as const;
+export interface SubAgentSpawnInput {
+  parentDispatchId: string;
+  runId?: string;
+  title: string;
+  target?: string;
+  editablePaths?: string[];
+  assignedBotAddress?: string;
+  dialect?: AgentDialectId;
+  command?: string;
+  gateCommand?: string;
+  worktreeMode?: WorktreeIsolationMode;
+  mountedAssetIds?: MountedAssetIds;
+  autoDispatch?: boolean;
+}
+
+export interface SubAgentSpawnResponse {
+  ok: true;
+  runId: string;
+  parentTaskId: string;
+  nestedDepth: number;
+  task: OrchestrationTask;
+  dispatch?: WorkerDispatch;
+}
+const reviewVerdicts = ['approved', 'changes_requested'] as const;
+const reviewStatuses = ['not_required', 'pending_review', ...reviewVerdicts] as const;
+export type ReviewVerdictValue = (typeof reviewVerdicts)[number];
+export type TaskReviewStatus = (typeof reviewStatuses)[number];
+export interface SubmitReviewVerdictInput {
+  reviewerBotId?: string;
+  reviewerDispatchId?: string;
+  verdict: ReviewVerdictValue;
+  summary: string;
+  blockingIssues?: string[];
+}
+
+export interface SubmitReviewVerdictResponse {
+  ok: true;
+  task: OrchestrationTask;
+  reworkTriggered: boolean;
+  reworkDispatch?: WorkerDispatch;
+}
+
+const capabilityLayers = [
+  'platform_baseline',
+  'project_space',
+  'expert_bot',
+  'task_override',
+] as const;
+export type CapabilityLayerSource = (typeof capabilityLayers)[number];
+export interface LayeredCapabilityItem {
+  id: string;
+  kind: 'mcp' | 'skill';
+  name: string;
+  version: string;
+  layer: CapabilityLayerSource;
+  requiresApproval?: boolean;
+}
+
+export interface EffectiveCapabilityManifest {
+  items: LayeredCapabilityItem[];
+  mcpIds: string[];
+  skillIds: string[];
+  resolvedAt: number;
+}
+
+export interface ToolApprovalRequestInput {
+  toolName: string;
+  argumentsSummary?: string;
+  reason: string;
+}
+
+export interface ToolApprovalRequestResponse {
+  ok: true;
+  itemId: string;
+  status: 'pending' | 'approved' | 'rejected';
+}
+
+export function spawnSubAgent(input: SubAgentSpawnInput) {
+  return apiFetch<SubAgentSpawnResponse>('/api/orchestration/subagents/spawn', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function submitTaskReviewVerdict(taskId: string, input: SubmitReviewVerdictInput) {
+  return apiFetch<SubmitReviewVerdictResponse>(
+    `/api/orchestration/tasks/${encodeURIComponent(taskId)}/review-verdict`,
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+}
+
+export function requestDispatchToolApproval(dispatchId: string, input: ToolApprovalRequestInput) {
+  return apiFetch<ToolApprovalRequestResponse>(
+    `/api/orchestration/dispatches/${encodeURIComponent(dispatchId)}/tool-approval`,
+    { method: 'POST', body: JSON.stringify(input) },
+  );
 }

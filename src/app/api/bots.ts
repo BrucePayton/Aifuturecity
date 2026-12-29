@@ -258,3 +258,26 @@ export const getProjectRoster = (id: string) =>
     projectPath(id) + '/roster',
     read,
   );
+
+export interface BotMemoryTidyUpInput {
+  lineCap?: number;
+  dryRun?: boolean;
+}
+
+export interface BotMemoryTidyUpResult {
+  ok: true;
+  botId: string;
+  beforeLines: number;
+  afterLines: number;
+  deduplicatedCount: number;
+  archivedTopics: Array<{ topic: string; count: number }>;
+  memoryRevision: number;
+  memoryMd: string;
+}
+
+export function tidyUpBotMemory(botId: string, input: BotMemoryTidyUpInput = {}) {
+  return apiFetch<BotMemoryTidyUpResult>(botPath(botId) + '/tidy-up', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}

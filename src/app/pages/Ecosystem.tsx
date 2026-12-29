@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { toast } from 'sonner';
 import {
@@ -958,7 +959,8 @@ export function Ecosystem() {
   const [busyAssetId, setBusyAssetId] = useState<string | null>(null);
 
   // Filters
-  const [searchQuery, setSearchQuery] = useState('');
+  const [params] = useSearchParams();
+  const [searchQuery, setSearchQuery] = useState(params.get('skill') ?? '');
   const [selectedTag, setSelectedTag] = useState('');
   const [visibilityFilter, setVisibilityFilter] = useState<AssetVisibility | 'all'>(
     'all',

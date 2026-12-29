@@ -1,3 +1,4 @@
+import { CrossReview, DispatchTeam, taskTree } from '../components/AgentTeam';
 import { botRoles } from '../api/bots';
 import type { BotAssignment } from '../api/orchestration';
 import { useProjectRoster } from '../hooks/useProjectRoster';
@@ -229,6 +230,7 @@ export function Workspace() {
   // Mailbox & active dispatch focus
   const [replyTexts, setReplyTexts] = useState<Record<string, string>>({});
   const [mailBody, setMailBody] = useState('');
+  const [senderId, setSenderId] = useState('');
   const [mailType, setMailType] = useState<OrchestrationMailType>('handoff');
   const [targetDispatchId, setTargetDispatchId] = useState<string>('');
   const [rightTab, setRightTab] = useState<'worktrees' | 'logs' | 'memory'>('worktrees');
@@ -687,7 +689,7 @@ export function Workspace() {
       const res = await replyToOrchestrationMail(mailId, body);
       setSnapshot(res.snapshot);
       setReplyTexts((prev) => ({ ...prev, [mailId]: '' }));
-      setActionNotice('已释放 24h Mail Hold 锁并原址唤醒挂起的 Worker');
+      setActionNotice('已回复原信，请查看派单最新状态');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '回复决策门禁失败';
       setError(msg);
@@ -701,7 +703,7 @@ export function Workspace() {
       setError(null);
       const res = await sendOrchestrationMail({
         runId: snapshot.run.runId,
-        dispatchId: targetDispatchId || undefined,
+        dispatchId: senderId || undefined,
         to: targetDispatchId ? `dispatch:${targetDispatchId}` : 'coordinator',
         type: mailType,
         subject:
@@ -751,10 +753,14 @@ export function Workspace() {
       setReceiptRule('');
       const mem = await fetchMemoryLedger('local-openclaw-001');
       setMemoryLedger(mem);
+      const taskId = next.dispatches.find(d => d.dispatchId === dispatchId)?.taskId;
+      const reviewed = next.tasks.find(task => task.taskId === taskId);
       setActionNotice(
-        receiptGatePass
-          ? '门禁自证通过：已自动结项（若开启 Auto-Merge 则自动合并清零），下游 DAG 已解锁'
-          : '门禁未通过：已触发 Auto-QA 自动返修闭环（或达上限转入 Needs You 阻塞队列）',
+        reviewed?.reviewStatus === 'pending_review'
+          ? '门禁通过，等待异构 QA 交叉评审。已保留工作树，暂不合并。'
+          : reviewed?.status === 'settled'
+            ? '任务已结项，请查看门禁回执与合并记录。'
+            : '回执已提交，请查看最新任务状态与 Needs You 队列。',
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : '提交结项回执失败';
@@ -847,7 +853,7 @@ export function Workspace() {
   const totalSelectedAssets = selectedMcpIds.length + selectedSkillIds.length;
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
+    <div className="flex flex-col h-full overflow-y-auto">
       {/* Top Runtime Control Header */}
       <div className="px-6 py-4 border-b border-slate-800/60 bg-[#060b18]/90 backdrop-blur-md flex-shrink-0 space-y-3">
         <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -1319,11 +1325,13 @@ export function Workspace() {
           </div>
         )}
 
-        {/* Task DAG Chain */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto">
-          {snapshot.tasks.map((task, idx) => {
+        <h4 className="text-xs font-medium text-slate-300">Agent Team · 任务层级</h4>
+        <div className="space-y-2 max-h-80 overflow-y-auto">
+          {taskTree(snapshot.tasks).map((task, idx) => {
+            const depth = task.nestedDepth ?? 0;
             const canSpawn =
-              task.status === 'ready' || task.status === 'failed';
+              task.reviewStatus !== 'pending_review' &&
+              (task.status === 'ready' || task.status === 'failed');
             const reworkCount = task.reworkCount ?? 0;
             const maxRework =
               task.maxReworkAttempts ?? snapshot.run.maxReworkAttempts ?? 2;
@@ -1340,6 +1348,7 @@ export function Workspace() {
             return (
               <div
                 key={task.taskId}
+                style={{ marginLeft: depth * 28 }}
                 className={`rounded-xl border p-3 text-xs space-y-1.5 ${
                   task.status === 'settled'
                     ? 'bg-emerald-500/5 border-emerald-500/25'
@@ -1354,7 +1363,9 @@ export function Workspace() {
               >
                 <div className="flex items-center justify-between gap-1.5 flex-wrap">
                   <span className="font-mono text-[10px] text-slate-400">
-                    DAG #{idx + 1} · {task.taskId}
+                    <span className="text-cyan-300">{['Root Task', '↳ Sub-Agent L1', '↳ Sub-Agent L2 (Max)'][depth]}</span>
+                    {task.parentTaskId && ' · 父任务 ' + (taskById.get(task.parentTaskId)?.title ?? task.parentTaskId)}
+                    {' · '}DAG #{idx + 1} · {task.taskId}
                   </span>
                   <div className="flex items-center gap-1 flex-wrap">
                     {/* Rework Progress Badge (`Rework X/Y`) */}
@@ -1371,7 +1382,7 @@ export function Workspace() {
                     {isAutoMerge && (
                       <span
                         className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-0.5"
-                        title="门禁通过后自动调用 worktree.merge 并清理工作树"
+                        title="门禁及所需 QA 评审通过后自动调用 worktree.merge 并清理工作树"
                       >
                         <GitMerge size={9} />
                         {task.receipt?.merged ? 'Merged' : 'Auto-Merge'}
@@ -1391,6 +1402,7 @@ export function Workspace() {
                 </div>
 
                 <AssignmentBadge assignment={task} address={botAddress(task.assignedBotId)} />
+                <CrossReview key={task.reviewerDispatchId ?? task.reviewStatus} task={task} refresh={loadWorkspace} />
                 <PublishedBranch receipt={task.receipt} />
                 <div className="text-[11px] text-slate-400 truncate flex items-center justify-between gap-2">
                   <span className="truncate">
@@ -1500,7 +1512,7 @@ export function Workspace() {
       </div>
 
       {/* Main Two-Column Body: Left Needs-You + Reactive Mailbox | Right Worktree Leases + Realtime Dispatch Logs + MEMORY.md */}
-      <div className="flex-1 grid grid-cols-12 overflow-hidden">
+      <div className="flex-1 min-h-[32rem] grid grid-cols-12 overflow-hidden">
         {/* Left 6 cols: Needs You Gate + Reactive Wakeup Mailbox */}
         <div className="col-span-6 flex flex-col border-r border-slate-800/50 overflow-hidden">
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
@@ -1621,7 +1633,9 @@ export function Workspace() {
                         }`}
                       >
                         {m.wakesRecipient
-                          ? '⚡ Reactive Wakeup'
+                          ? ['question', 'handoff', 'review_request'].includes(m.type)
+                            ? '唤醒 · 发信派单 24h Hold'
+                            : '唤醒 · 不挂起'
                           : '静默落账 (不唤醒)'}
                       </span>
                       <span className="text-[10px] text-slate-600 flex items-center gap-1">
@@ -1634,6 +1648,20 @@ export function Workspace() {
                   <pre className="text-slate-300 whitespace-pre-wrap font-sans leading-relaxed">
                     {m.body}
                   </pre>
+                  {['question', 'handoff', 'review_request'].includes(m.type) && (
+                    <form className="flex gap-2" onSubmit={e => {
+                      e.preventDefault();
+                      void handleReplyDecision(m.mailId);
+                    }}>
+                      <input
+                        className="min-w-0 flex-1 rounded-lg bg-slate-950 p-2"
+                        value={replyTexts[m.mailId] ?? ''}
+                        onChange={e => setReplyTexts({...replyTexts, [m.mailId]: e.target.value})}
+                        placeholder={m.type === 'review_request' ? '回复原信不会改变评审结果' : '回复原信以解除对应挂起'}
+                      />
+                      <button disabled={!replyTexts[m.mailId]?.trim()} className="text-cyan-300 disabled:opacity-50">回复</button>
+                    </form>
+                  )}
                 </div>
               ))}
             </div>
@@ -1641,8 +1669,14 @@ export function Workspace() {
 
           {/* Mailbox Composer */}
           <div className="p-4 border-t border-slate-800/60 bg-slate-950/60 space-y-2">
-            <div className="flex items-center gap-2 text-xs">
+            <div className="grid grid-cols-2 gap-2 text-xs [&_select]:min-w-0 [&_select:last-child]:col-span-2">
+              <select aria-label="发信方" value={senderId} onChange={e => setSenderId(e.target.value)}
+                className="bg-slate-900 border border-slate-700/50 rounded-lg px-2 py-1 text-slate-200">
+                <option value="">发信方 · 总控</option>
+                {snapshot.dispatches.map(d => <option key={d.dispatchId} value={d.dispatchId}>发信 · {d.dispatchId}</option>)}
+              </select>
               <select
+                aria-label="收件方"
                 value={targetDispatchId}
                 onChange={(e) => setTargetDispatchId(e.target.value)}
                 className="bg-slate-900 border border-slate-700/50 rounded-lg px-2.5 py-1 text-xs text-slate-200"
@@ -1655,19 +1689,17 @@ export function Workspace() {
                 ))}
               </select>
               <select
+                aria-label="信件类型"
                 value={mailType}
                 onChange={(e) =>
                   setMailType(e.target.value as OrchestrationMailType)
                 }
                 className="bg-slate-900 border border-slate-700/50 rounded-lg px-2.5 py-1 text-xs text-slate-200"
               >
-                <option value="handoff">
-                  handoff (唤醒 / 原址复活已关闭 Worker)
-                </option>
-                <option value="status">
-                  status (静默轨迹 / 测试 Mail Hold 锁拦截)
-                </option>
-                <option value="question">question (发起提问锁)</option>
+                <option value="handoff">handoff · 唤醒 + 24h Hold</option>
+                <option value="status">status · 静默记录</option>
+                <option value="question">question · 唤醒 + 24h Hold</option>
+                <option value="review_request">review_request · 唤醒 + 24h Hold</option>
               </select>
             </div>
             <div className="flex items-center gap-2">
@@ -1799,7 +1831,7 @@ export function Workspace() {
                           </button>
                           <button
                             type="button"
-                            disabled={cleaningDispatchId === d.dispatchId}
+                            disabled={cleaningDispatchId === d.dispatchId || relatedTask?.reviewStatus === 'pending_review'}
                             onClick={() =>
                               void handleCleanupWorktree(d.dispatchId)
                             }
@@ -1829,6 +1861,7 @@ export function Workspace() {
                         </div>
                       </div>
 
+                      <DispatchTeam dispatch={d} task={relatedTask} refresh={loadWorkspace} />
                       <div className="bg-slate-950/70 rounded-xl p-2.5 space-y-1 font-mono text-[11px] text-slate-300 border border-slate-800/80">
                         <div>
                           任务:{' '}
@@ -1982,7 +2015,7 @@ export function Workspace() {
                       )}
 
                       {/* Manual Settlement Controls */}
-                      {d.status === 'working' && (
+                      {d.status === 'working' && relatedTask?.reviewStatus !== 'pending_review' && (
                         <div className="pt-2 border-t border-slate-800/80 space-y-2">
                           <div className="text-[11px] text-slate-300 font-medium">
                             人工提交 VerificationReceipt 自证回执 (或等待执行节点自动回传)
@@ -2293,7 +2326,7 @@ export function Workspace() {
                     checked={planAutoMerge}
                     onChange={(e) => setPlanAutoMerge(e.target.checked)}
                   />
-                  <span>门禁通过自动合并清零 (`autoMerge`)</span>
+                  <span>门禁及所需 QA 评审通过后自动合并 (`autoMerge`)</span>
                 </label>
                 {project && (
                   <label className="flex items-center gap-2 text-cyan-300">

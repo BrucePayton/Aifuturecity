@@ -101,6 +101,7 @@ function ProjectDialog({
                 .filter(Boolean),
             ),
           ],
+          requireQaReview: data.has('requireQaReview'),
           allowAutoMerge: data.has('allowAutoMerge'),
           contextDocMd: String(data.get('contextDocMd') ?? ''),
           defaultMcpIds: data.getAll('mcp').map(String),
@@ -250,6 +251,10 @@ function ProjectDialog({
                   defaultChecked={p?.allowAutoMerge}
                 />
                 允许 Run 开启自动合并
+              </label>
+              <label className="sm:col-span-2 flex items-center gap-2">
+                <input type="checkbox" name="requireQaReview" defaultChecked={p?.requireQaReview} />
+                开启异构 QA 专家交叉 Code Review 门禁
               </label>
               <fieldset className="sm:col-span-2 grid gap-3 sm:grid-cols-2 rounded-xl border border-slate-700 p-4">
                 <legend className="text-cyan-300 px-2">
@@ -432,6 +437,9 @@ export function ProjectsPage() {
             </p>
             <p className="text-slate-400">
               MCP {p.defaultMcpIds.length}　Skills {p.defaultSkillIds.length}　
+              {p.requireQaReview && (
+                <span className="mr-2 rounded bg-violet-400/15 px-2 py-1 text-xs text-violet-300">QA 交叉评审</span>
+              )}
               {p.allowAutoMerge ? '允许' : '禁止'}自动合并
             </p>
             <Button

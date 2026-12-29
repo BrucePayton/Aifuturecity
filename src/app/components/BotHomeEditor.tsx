@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { useEffect, useState } from 'react';
 import {
   BOT_TOPIC_NAME_RE,
@@ -5,6 +6,9 @@ import {
   extractBotSpecialty,
   loadedBotMemoryLines,
   syncBotHomeCas,
+  getBotHome,
+  tidyUpBotMemory,
+  type BotMemoryTidyUpResult,
   type BotHomeBundle,
   type BotHomeCasSyncInput,
   type BotHomeCasSyncResult,
@@ -36,6 +40,10 @@ export function BotHomeEditor({
   const [topic, setTopic] = useState('');
   const [conflict, setConflict] = useState<BotHomeCasSyncResult>();
   const [busy, setBusy] = useState(false);
+  const [report, setReport] = useState<{
+    dryRun: boolean;
+    result: BotMemoryTidyUpResult;
+  }>();
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
@@ -51,6 +59,7 @@ export function BotHomeEditor({
     const next = new Map(draft);
     if (original.get(path) === body) next.delete(path);
     else next.set(path, body);
+    setReport(undefined);
     setDraft(next);
     setNotice('');
   }
@@ -65,6 +74,50 @@ export function BotHomeEditor({
     setTab(topicPath(topic));
     setTopic('');
     setError('');
+  }
+  async function tidy(dryRun: boolean) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    setReport(undefined);
+    try {
+      const result = await tidyUpBotMemory(base.bot.botId, {
+        lineCap: BOT_MEMORY_INDEX_LINE_CAP,
+        dryRun,
+      });
+      setReport({ dryRun, result });
+      if (dryRun) return;
+      setBase({
+        ...base,
+        bot: {
+          ...base.bot,
+          memoryMd: result.memoryMd,
+          memoryRevision: result.memoryRevision,
+          memoryLineCount: result.afterLines,
+        },
+      });
+      toast.success('记忆已整理，索引已更新');
+      reload();
+      try {
+        const { bundle } = await getBotHome(base.bot.botId);
+        if (bundle.bot.memoryRevision >= result.memoryRevision) {
+          setBase(bundle);
+        } else {
+          setError('索引已整理，专题版本尚未同步，请稍后重新打开 Bot Home。');
+        }
+      } catch (e) {
+        setError(
+          '整理已保存，专题刷新失败，请重新打开 Bot Home。' +
+            (e instanceof Error ? e.message : ''),
+        );
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '整理记忆失败';
+      setError(message);
+      toast.error(message);
+    } finally {
+      setBusy(false);
+    }
   }
   async function save() {
     setError('');
@@ -133,8 +186,48 @@ export function BotHomeEditor({
           {tab === memory && (
             <div className={over ? 'text-amber-300' : 'text-cyan-300'}>
               <strong>
-                索引行数　{lines} / {BOT_MEMORY_INDEX_LINE_CAP}
+                索引行数　{lines} / {BOT_MEMORY_INDEX_LINE_CAP} · v
+                {base.bot.memoryRevision}
               </strong>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button
+                  variant="ghost"
+                  disabled={!!draft.size || !!conflict}
+                  onClick={() => tidy(true)}
+                >
+                  预览整理
+                </Button>
+                <Button
+                  className="bg-cyan-400 text-slate-950 hover:bg-cyan-300"
+                  disabled={!!draft.size || !!conflict}
+                  onClick={() => tidy(false)}
+                >
+                  智能整理记忆 (Tidy-up ≤ 200 行)
+                </Button>
+              </div>
+              {(!!draft.size || conflict) && (
+                <p>{conflict ? '请先处理版本冲突。' : '请先保存修改，再整理记忆。'}</p>
+              )}
+              {report && (
+                <section
+                  role="status"
+                  className="my-2 rounded-lg bg-slate-950 p-3 text-slate-200"
+                >
+                  {report.dryRun ? '预览 · 未写入' : '整理完成'} ·{' '}
+                  {report.result.beforeLines} → {report.result.afterLines} 行 ·
+                  去重 {report.result.deduplicatedCount} 条
+                  {report.result.archivedTopics.map(({ topic, count }) => (
+                    <p key={topic}>
+                      归档至 {topicPath(topic)} · {count} 条
+                    </p>
+                  ))}
+                  {report.dryRun && (
+                    <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all">
+                      {report.result.memoryMd}
+                    </pre>
+                  )}
+                </section>
+              )}
               <div className="my-2 h-2 rounded-full bg-slate-700 overflow-hidden">
                 <div
                   className="bg-current h-full"
