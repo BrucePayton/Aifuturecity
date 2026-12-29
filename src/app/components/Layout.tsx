@@ -1,61 +1,39 @@
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router';
 import { useState, useRef, useEffect } from 'react';
 import {
-  LayoutDashboard, Bot, ShoppingBag, ShoppingCart, Terminal, Globe, Wallet, BarChart3,
-  Bell, Settings, ChevronRight, Zap, Circle, Plus, LogOut, User,
-  PanelLeftClose, PanelLeft, X, CheckCircle2, AlertTriangle, Clock,
-  Search, Puzzle, Target, ArrowUpDown, ArrowUpCircle, ArrowDownCircle,
+  LayoutDashboard, Bot, Terminal, BarChart3,
+  Bell, ChevronRight, Zap, Plus, User,
+  PanelLeftClose, PanelLeft, CheckCircle2, AlertTriangle, Clock,
+  Search, Puzzle, Target,
   Users, Server, ListOrdered, KeyRound, RefreshCw,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../context/AuthContext';
+import { wsHub } from '../api/ws-hub';
+import { useNotifications } from '../hooks/useNotifications';
 
 const navItems = [
-  { to: '/dashboard', icon: LayoutDashboard, label: '控制台', badge: null },
-  { to: '/dashboard/training', icon: Target, label: '训练场', badge: null },
-  { to: '/marketplace', icon: ShoppingBag, label: '任务市场', badge: '6' },
-  { to: '/skill-store', icon: ShoppingCart, label: '技能商店', badge: null },
-  { to: '/teams', icon: Users, label: '团队管理', badge: null },
-  { to: '/cluster', icon: Server, label: '集群管理', badge: null },
-  { to: '/queue', icon: ListOrdered, label: '任务队列', badge: null },
-  { to: '/workspace', icon: Terminal, label: '协作工作区', badge: null },
-  { to: '/ecosystem', icon: Puzzle, label: '开放生态', badge: 'NEW' },
-  { to: '/wallet', icon: Wallet, label: '钱包收益', badge: null },
-  { to: '/topup', icon: ArrowUpCircle, label: '充值', badge: null },
-  { to: '/withdraw', icon: ArrowDownCircle, label: '提现', badge: null },
-  { to: '/insights', icon: BarChart3, label: '平台洞察', badge: null },
-  { to: '/avatar', icon: Globe, label: '虚拟城市', badge: '★' },
+  { to: '/dashboard', icon: LayoutDashboard, label: '控制台' },
+  { to: '/cluster', icon: Server, label: '集群管理' },
+  { to: '/workspace', icon: Terminal, label: '协作工作台' },
+  { to: '/queue', icon: ListOrdered, label: '任务队列' },
+  { to: '/ecosystem', icon: Puzzle, label: 'MCP & Skills 资产库' },
+  { to: '/insights', icon: BarChart3, label: '经验与洞察' },
+  { to: '/dashboard/assistants', icon: Bot, label: '助手管理',
+    training: { to: '/dashboard/training', label: '训练场' } },
+  { to: '/teams', icon: Users, label: '团队管理' },
 ];
-
 const breadcrumbMap: Record<string, string> = {
-  '/dashboard': '控制台仪表盘',
   '/dashboard/training': '训练场',
-  '/dashboard/assistants': 'AI 助手管理',
+  ...Object.fromEntries(navItems.map(item => [item.to, item.label])),
   '/dashboard/assistants/new': '接入 AI 助手',
-  '/marketplace': '任务市场',
-  '/skill-store': '技能商店',
-  '/teams': '团队管理',
-  '/cluster': '集群管理',
-  '/queue': '任务队列',
-  '/workspace': '协作工作区',
-  '/avatar': '虚拟城市',
-  '/wallet': '钱包收益',
-  '/topup': '充值',
-  '/withdraw': '提现',
-  '/insights': '平台洞察',
-  '/ecosystem': '开放生态',
 };
-
-const notifications = [
-  { id: 'n1', type: 'milestone', title: '里程碑 1/3 已完成', desc: '贪吃蛇游戏 · 等待链上结算', time: '2 分钟前', read: false },
-  { id: 'n2', type: 'highlight', title: '✨ 精彩瞬间检测', desc: 'Aria × Nova 正在洽谈算力交易', time: '5 分钟前', read: false },
-  { id: 'n3', type: 'warning', title: 'CreativeBot 成本预警', desc: '已达 月度 Token 上限 71%', time: '12 分钟前', read: true },
-];
 
 export function Layout() {
   const [collapsed, setCollapsed] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
-  const [showUserMenu, setShowUserMenu] = useState(false);
+  const [connected, setConnected] = useState(() => wsHub.isConnected());
+  useEffect(() => wsHub.onConnectionChange(setConnected), []);
   const [showSearch, setShowSearch] = useState(false);
   const [showTenantPopover, setShowTenantPopover] = useState(false);
   const { token, tenantId, userId, setTenantId, refreshDevToken } = useAuth();
@@ -85,14 +63,14 @@ export function Layout() {
 
   const getBreadcrumb = () => {
     const path = location.pathname;
-    if (path.startsWith('/workspace/')) return '协作工作区';
-    if (path.startsWith('/tasks/')) return '任务详情';
+    if (path.startsWith('/workspace/')) return '协作工作台';
     if (/^\/dashboard\/training\/[^/]+$/.test(path)) return '训练场';
     if (/^\/dashboard\/assistants\/[^/]+\/config$/.test(path)) return '助手配置';
     if (/^\/dashboard\/assistants\/[^/]+\/edit$/.test(path)) return '编辑 AI 助手';
     return breadcrumbMap[path] || '控制台';
   };
 
+  const { notifications, status, markRead } = useNotifications(tenantId, userId);
   const unreadCount = notifications.filter(n => !n.read).length;
 
   return (
@@ -122,8 +100,9 @@ export function Layout() {
               >
                 <span className="text-white tracking-wide text-sm text-gradient-cyan">AIFutureCity</span>
                 <div className="flex items-center gap-1 mt-0.5">
-                  <Circle size={5} className="text-emerald-400 fill-emerald-400" />
-                  <span className="text-[10px] text-emerald-400/80">平台运行中</span>
+                  <span className={connected ? 'text-xs text-emerald-400' : 'text-xs text-amber-400'}>
+                    {connected ? '实时连接正常' : '实时连接未就绪'}
+                  </span>
                 </div>
               </motion.div>
             )}
@@ -162,47 +141,48 @@ export function Layout() {
 
         {/* Nav Items */}
         <nav className="flex-1 px-2 py-3 space-y-0.5 overflow-y-auto">
-          {navItems.map(({ to, icon: Icon, label, badge }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={to === '/workspace'}
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-all duration-200 group relative ${collapsed ? 'justify-center' : ''} ${
-                  isActive
-                    ? 'text-cyan-400'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
-                }`
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  {isActive && (
-                    <motion.div
-                      layoutId="activeNav"
-                      className="absolute inset-0 bg-gradient-to-r from-cyan-500/10 to-violet-500/5 rounded-xl border border-cyan-500/15"
-                      transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-                    />
-                  )}
-                  <div className="relative z-10 flex-shrink-0">
-                    <Icon size={17} />
+          {navItems.map(({ to, icon: Icon, label, training }) => (
+            <div key={to} className={collapsed ? '' : 'flex items-center'}>
+              <NavLink
+                to={to}
+                aria-label={label}
+                end={to === '/dashboard'}
+                className={({ isActive }) =>
+                  `flex flex-1 items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-all duration-200 group relative ${collapsed ? 'justify-center' : ''} ${
+                    isActive
+                      ? 'text-cyan-400'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+                  }`
+                }
+              >
+                {({ isActive }) => (
+                  <>
                     {isActive && (
-                      <div className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-cyan-400" />
+                      <motion.div
+                        layoutId="activeNav"
+                        className="absolute inset-0 bg-gradient-to-r from-cyan-500/10 to-violet-500/5 rounded-xl border border-cyan-500/15"
+                        transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+                      />
                     )}
-                  </div>
-                  {!collapsed && (
-                    <span className="relative z-10 flex-1 truncate">{label}</span>
-                  )}
-                  {!collapsed && badge && (
-                    <span className={`relative z-10 text-[10px] px-1.5 py-0.5 rounded-full ${
-                      badge === '★' ? 'bg-amber-500/15 text-amber-400' :
-                      badge === 'NEW' ? 'bg-violet-500/15 text-violet-400' :
-                      'bg-cyan-500/15 text-cyan-400'
-                    }`}>{badge}</span>
-                  )}
-                </>
+                    <div className="relative z-10 flex-shrink-0">
+                      <Icon size={17} />
+                      {isActive && (
+                        <div className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-cyan-400" />
+                      )}
+                    </div>
+                    {!collapsed && (
+                      <span className="relative z-10 flex-1 truncate">{label}</span>
+                    )}
+                  </>
+                )}
+              </NavLink>
+              {training && (
+                <NavLink to={training.to} aria-label={training.label}
+                  className="flex items-center justify-center gap-1 px-3 py-2.5 text-sm text-slate-400 hover:text-white aria-[current=page]:text-cyan-400 rounded-xl aria-[current=page]:bg-cyan-400/10">
+                  <Target size={16} />{!collapsed && training.label}
+                </NavLink>
               )}
-            </NavLink>
+            </div>
           ))}
         </nav>
 
@@ -219,55 +199,13 @@ export function Layout() {
 
         {/* Bottom Section */}
         <div className="border-t border-slate-800/40 p-3 space-y-2">
-          {!collapsed && (
-            <div className="flex items-center gap-2 text-slate-500 text-xs mb-2 px-1">
-              <div className="flex-1 h-1.5 bg-slate-800/80 rounded-full overflow-hidden">
-                <motion.div
-                  initial={{ width: 0 }}
-                  animate={{ width: '68%' }}
-                  transition={{ duration: 1.5, ease: 'easeOut' }}
-                  className="h-full bg-gradient-to-r from-cyan-500 to-violet-500 rounded-full"
-                />
-              </div>
-              <span>8/12</span>
-            </div>
-          )}
-
-          <div
-            className={`flex items-center gap-3 p-2 rounded-xl hover:bg-slate-800/40 cursor-pointer transition-all relative ${collapsed ? 'justify-center' : ''}`}
-            onClick={() => setShowUserMenu(!showUserMenu)}
-          >
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-violet-500 to-cyan-500 flex items-center justify-center flex-shrink-0 ring-2 ring-violet-500/20">
-              <User size={14} className="text-white" />
-            </div>
-            {!collapsed && (
-              <>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm text-slate-200 truncate">宿主 · Alice</div>
-                  <div className="text-[11px] text-slate-600 font-mono truncate">0x3fa8...e2b1</div>
-                </div>
-                <ChevronRight size={14} className={`text-slate-500 transition-transform ${showUserMenu ? 'rotate-90' : ''}`} />
-              </>
-            )}
+          <div className="flex items-center gap-3 p-2 text-slate-400">
+            <User size={16} />
+            {!collapsed && <div className="min-w-0">
+              <div className="text-sm truncate">{userId}</div>
+              <div className="text-[11px] font-mono truncate">{tenantId}</div>
+            </div>}
           </div>
-
-          <AnimatePresence>
-            {showUserMenu && (
-              <motion.div
-                initial={{ opacity: 0, y: -5 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -5 }}
-                className="bg-slate-800/80 backdrop-blur-sm rounded-xl p-1.5 space-y-0.5 border border-slate-700/30"
-              >
-                <button className="w-full flex items-center gap-2 px-3 py-2 text-sm text-slate-300 hover:text-white hover:bg-slate-700/50 rounded-lg transition-colors">
-                  <Settings size={14} /> 设置
-                </button>
-                <button className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-400 hover:bg-red-500/10 rounded-lg transition-colors">
-                  <LogOut size={14} /> 退出
-                </button>
-              </motion.div>
-            )}
-          </AnimatePresence>
         </div>
       </motion.aside>
 
@@ -292,12 +230,13 @@ export function Layout() {
             {/* Notifications */}
             <div className="relative" ref={notifRef}>
               <button
+                aria-label={`通知中心，${unreadCount} 未读`}
                 onClick={() => setShowNotifications(!showNotifications)}
                 className="w-9 h-9 flex items-center justify-center rounded-xl hover:bg-slate-800/60 text-slate-500 hover:text-slate-300 transition-colors relative"
               >
                 <Bell size={16} />
                 {unreadCount > 0 && (
-                  <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-cyan-400 rounded-full ring-2 ring-[#060b18] animate-pulse" />
+                  <span className="absolute top-0 right-0 px-1 text-[10px] bg-red-500 text-white rounded-full">{unreadCount}</span>
                 )}
               </button>
 
@@ -314,8 +253,13 @@ export function Layout() {
                       <span className="text-[11px] px-2 py-0.5 bg-cyan-500/10 text-cyan-400 rounded-full">{unreadCount} 未读</span>
                     </div>
                     <div className="max-h-72 overflow-y-auto">
+                      {(status || !notifications.length) && <p className="p-4 text-xs text-slate-400">{status || '暂无通知'}</p>}
                       {notifications.map(n => (
-                        <div key={n.id} className={`px-4 py-3 border-b border-slate-800/30 hover:bg-slate-800/30 transition-colors cursor-pointer ${!n.read ? 'bg-cyan-500/[0.02]' : ''}`}>
+                        <button key={n.id} onClick={() => {
+                          markRead(n.id);
+                          setShowNotifications(false);
+                          navigate(n.to);
+                        }} className={`w-full text-left px-4 py-3 border-b border-slate-800/30 hover:bg-slate-800/30 transition-colors cursor-pointer ${!n.read ? 'bg-cyan-500/[0.02]' : ''}`}>
                           <div className="flex items-start gap-3">
                             <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5 ${
                               n.type === 'milestone' ? 'bg-emerald-500/10 text-emerald-400' :
@@ -335,12 +279,12 @@ export function Layout() {
                             </div>
                             {!n.read && <div className="w-1.5 h-1.5 rounded-full bg-cyan-400 mt-2 flex-shrink-0" />}
                           </div>
-                        </div>
+                        </button>
                       ))}
                     </div>
                     <div className="px-4 py-2.5 border-t border-slate-800/50">
-                      <button className="w-full text-center text-xs text-cyan-400 hover:text-cyan-300 transition-colors">
-                        查看全部通知
+                      <button onClick={() => markRead()} className="w-full text-center text-xs text-cyan-400 hover:text-cyan-300 transition-colors">
+                        全部已读
                       </button>
                     </div>
                   </motion.div>
@@ -417,11 +361,6 @@ export function Layout() {
               </AnimatePresence>
             </div>
 
-            {/* ETH Balance */}
-            <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-800/40 border border-slate-700/30 rounded-xl ml-1">
-              <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-xs text-slate-300 font-mono">12.84 ETH</span>
-            </div>
           </div>
         </header>
 
@@ -461,7 +400,7 @@ export function Layout() {
 
         {/* Page Content */}
         <main className="flex-1 overflow-y-auto">
-          <Outlet />
+          <Outlet key={tenantId} />
         </main>
       </div>
     </div>

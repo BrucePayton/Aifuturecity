@@ -1196,18 +1196,8 @@ export function Dashboard() {
       <AnimatePresence>
         {selectedAssistant && (
           <AssistantDetailDrawer
-            assistant={{
-              id: selectedAssistant.id,
-              name: selectedAssistant.name,
-              deviceType:
-                selectedAssistant.provider === 'openclaw' ? 'openclaw' : 'pc',
-              status: selectedAssistant.status,
-              role: '-',
-              did: selectedAssistant.id,
-              lastActive: '实时心跳监控中',
-              isDelisted: selectedAssistant.isDelisted,
-            }}
-            detail={null}
+            key={selectedAssistant.id}
+            assistant={selectedAssistant}
             onClose={() => setSelectedAssistantId(null)}
             onNavigateToTraining={(id) => {
               setSelectedAssistantId(null);

@@ -5,8 +5,6 @@ export type SkillItem = {
   name: string;
   version: string;
   capabilities: string[];
-  installCount: number;
-  rating?: number;
 };
 
 export type PersonaSkillsValue = {
@@ -32,10 +30,10 @@ export function PersonaSkillsForm({ skills, value, onChange }: Props) {
     <div className="space-y-5">
       <div>
         <h2 className="text-white mb-1">Persona & Skills 配置</h2>
-        <p className="text-slate-400 text-sm">从 Skill 市场选择角色模板，并自定义 Persona 描述（Markdown 格式）</p>
+        <p className="text-slate-400 text-sm">从 技能资产库选择角色模板，并自定义 Persona 描述（Markdown 格式）</p>
       </div>
       <div>
-        <label className="block text-sm text-slate-400 mb-2">从 Skill 市场选择</label>
+        <label className="block text-sm text-slate-400 mb-2">从 技能资产库选择</label>
         <div className="grid grid-cols-2 gap-2">
           {skills.map(skill => (
             <div
@@ -56,7 +54,7 @@ export function PersonaSkillsForm({ skills, value, onChange }: Props) {
               <div className="text-xs opacity-60 flex flex-wrap gap-1">
                 {skill.capabilities.slice(0, 2).map(c => <span key={c} className="bg-slate-800 px-1.5 py-0.5 rounded">{c}</span>)}
               </div>
-              <div className="text-[11px] mt-1.5 opacity-50">v{skill.version} · {(skill.installCount / 1000).toFixed(1)}K 安装</div>
+              <div className="text-[11px] mt-1.5 opacity-50">v{skill.version}</div>
             </div>
           ))}
         </div>

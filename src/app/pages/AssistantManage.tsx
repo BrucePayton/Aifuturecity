@@ -3,10 +3,9 @@ import { useNavigate, useLocation } from 'react-router';
 import {
   Plus, Search, Edit3, Trash2, Eye, X, Circle,
   ArrowLeft, AlertTriangle, Power, PowerOff,
-  Wrench, Shield, Zap, MoreHorizontal, Target,
+  MoreHorizontal, Target,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { assistantDetails } from '../data/mockData';
 import { AssistantDetailDrawer } from '../components/AssistantDetailDrawer';
 import { getAssistants, deleteAssistant, updateAssistant, type GatewayAssistant } from '../api/gateway';
 
@@ -44,27 +43,29 @@ export function AssistantManage() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
-    setLoading(true);
-    setError(null);
-    getAssistants()
-      .then((p) => setAssistants(p.assistants ?? []))
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    if (location.pathname !== '/dashboard/assistants' || !(location.state as { refreshAssistants?: boolean })?.refreshAssistants) return;
-    setLoading(true);
-    setError(null);
-    getAssistants()
-      .then((p) => setAssistants(p.assistants ?? []))
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
-      .finally(() => setLoading(false));
-    navigate(location.pathname, { replace: true, state: {} });
-  }, [location.pathname, location.state, navigate]);
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const data = await getAssistants();
+        if (active) {
+          setAssistants(data.assistants);
+          setError(null);
+        }
+      } catch (error) {
+        if (active) setError(String(error));
+      } finally {
+        if (active) {
+          setLoading(false);
+          timer = setTimeout(refresh, 15000);
+        }
+      }
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [location.key]);
 
   const selectedAssistant = selectedAssistantId ? assistants.find((a) => a.id === selectedAssistantId) ?? null : null;
-  const selectedDetail = selectedAssistantId ? assistantDetails[selectedAssistantId] ?? null : null;
 
   const filtered = assistants.filter((a) => {
     const matchSearch = a.name.toLowerCase().includes(search.toLowerCase()) || a.id.toLowerCase().includes(search.toLowerCase());
@@ -159,7 +160,6 @@ export function AssistantManage() {
       {/* Assistant Cards */}
       <div className="grid grid-cols-2 xl:grid-cols-3 gap-4">
         {filtered.map((asst, i) => {
-          const detail = assistantDetails[asst.id];
           return (
             <motion.div
               key={asst.id}
@@ -266,31 +266,6 @@ export function AssistantManage() {
                   </div>
                 </div>
               </div>
-
-              {/* Quick Stats (from API we only have id/name/provider/status; show — or detail if mock exists) */}
-              <div className="grid grid-cols-3 gap-2 mb-4">
-                <div className="text-center p-2 bg-slate-800/20 rounded-xl">
-                  <div className="text-xs text-slate-300 tabular-nums">{detail ? detail.metrics.sessionsCount : '—'}</div>
-                  <div className="text-[10px] text-slate-600">会话数</div>
-                </div>
-                <div className="text-center p-2 bg-slate-800/20 rounded-xl">
-                  <div className="text-xs text-slate-300 tabular-nums">{detail ? `${detail.metrics.successRate}%` : '—'}</div>
-                  <div className="text-[10px] text-slate-600">成功率</div>
-                </div>
-                <div className="text-center p-2 bg-slate-800/20 rounded-xl">
-                  <div className="text-xs text-slate-300 tabular-nums">{detail ? detail.metrics.earnedSettled : '—'}</div>
-                  <div className="text-[10px] text-slate-600">ETH</div>
-                </div>
-              </div>
-
-              {/* Meta Row */}
-              {detail && (
-                <div className="flex items-center gap-3 text-[11px] text-slate-500">
-                  <span className="flex items-center gap-1"><Wrench size={10} className="text-cyan-400" /> {detail.tools.length} 工具</span>
-                  <span className="flex items-center gap-1"><Shield size={10} className="text-red-400" /> {detail.constraints.length} 约束</span>
-                  <span className="flex items-center gap-1"><Zap size={10} className="text-violet-400" /> {(detail.metrics.tokens24h / 1000).toFixed(0)}K/日</span>
-                </div>
-              )}
 
               {/* Quick Actions */}
               <div className="flex gap-2 mt-4">
@@ -467,17 +442,8 @@ export function AssistantManage() {
           <AssistantDetailDrawer
             onNavigateToTraining={(id) => { setSelectedAssistantId(null); navigate(`/dashboard/training/${id}`); }}
             onOffline={(id) => { setOfflineConfirmId(id); }}
-            assistant={{
-              id: selectedAssistant.id,
-              name: selectedAssistant.name,
-              deviceType: selectedAssistant.provider === 'openclaw' ? 'openclaw' : 'pc',
-              status: selectedAssistant.status,
-              role: '-',
-              did: selectedAssistant.id,
-              lastActive: '-',
-              isDelisted: selectedAssistant.isDelisted,
-            }}
-            detail={selectedDetail}
+            key={selectedAssistant.id}
+            assistant={selectedAssistant}
             onClose={() => setSelectedAssistantId(null)}
             onEditConfig={(id) => {
               setSelectedAssistantId(null);

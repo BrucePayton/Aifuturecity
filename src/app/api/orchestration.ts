@@ -413,6 +413,8 @@ export async function fetchOrchestrationRuns(
   return data.runs;
 }
 
+export const listOrchestrationRuns = fetchOrchestrationRuns;
+
 export async function fetchOrchestrationRun(
   runId: string,
 ): Promise<OrchestrationRunSnapshot> {
@@ -663,4 +665,38 @@ export function subscribeNodeUpdates(
       onNodeUpdated(payload.node);
     }
   });
+}
+
+export type QueueFilter = 'all' | Exclude<OrchestrationTaskStatus, 'pending'>;
+
+export interface OrchestrationQueue {
+  ok: true;
+  items: Array<Pick<OrchestrationTask, 'taskId' | 'runId' | 'title' | 'status' | 'updatedAt'> & {
+    runTitle: string;
+    autoMerge: boolean;
+    dependsOn: string[];
+    activeDispatchId: string | null;
+    priority: DispatchPriority;
+    reworkCount: number;
+    maxReworkAttempts: number;
+    nodeId: string | null;
+  }>;
+  stats: Record<'total' | 'ready' | 'dispatched' | 'needsYou' | 'settled' | 'failed', number>;
+  availableIdleNodes: number;
+}
+
+export async function fetchOrchestrationQueue(params: {
+  status?: QueueFilter;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<OrchestrationQueue> {
+  const query = new URLSearchParams();
+  if (params.status) query.set('status', params.status);
+  if (params.limit !== undefined) query.set('limit', String(params.limit));
+  if (params.offset !== undefined) query.set('offset', String(params.offset));
+  const data = await apiFetch<OrchestrationQueue>('/api/orchestration/queue' + (query.size ? '?' + query : ''), {
+    cache: 'no-store',
+  });
+  if (!Array.isArray(data?.items) || !data.stats) throw new Error('编排队列响应格式错误');
+  return data;
 }

@@ -7,7 +7,7 @@ import { getAssistantConfig } from '../../api/gateway';
 import type { TrainingExperienceCase } from '../../api/experiences';
 import { evaluateChatAbility, getTrainingProgress, sendTrainingChat, updateTrainingProgress } from '../../api/training';
 import { PersonaSkillsForm, type PersonaSkillsValue } from '../assistant-config';
-import { skills } from '../../data/mockData';
+import { useSkills } from '../../hooks/useAssistantAssets';
 
 const chatScenarios = [
   { id: 'intro', label: '角色自述', prompt: '请介绍一下你自己，包括你的角色和擅长的领域。' },
@@ -23,6 +23,7 @@ type Props = {
 
 export function ChatAbilityPanel({ assistantId, injectedDrill }: Props) {
   const navigate = useNavigate();
+  const { skills, skillStatus } = useSkills();
   const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
   const [currentScenario, setCurrentScenario] = useState(0);
   const [activeDrillCase, setActiveDrillCase] = useState<TrainingExperienceCase | null>(null);
@@ -31,7 +32,7 @@ export function ChatAbilityPanel({ assistantId, injectedDrill }: Props) {
   const [evalResult, setEvalResult] = useState<{ passed: boolean; score: number; suggestions?: string[] } | null>(null);
   const [showConfigEditor, setShowConfigEditor] = useState(false);
   const [personaSkills, setPersonaSkills] = useState<PersonaSkillsValue>({
-    selectedSkills: ['software-engineer'],
+    selectedSkills: [],
     personaText: '',
   });
   const [loading, setLoading] = useState(true);
@@ -121,15 +122,6 @@ export function ChatAbilityPanel({ assistantId, injectedDrill }: Props) {
       setEvaluating(false);
     }
   };
-
-  const skillItems = skills.map((s) => ({
-    id: s.id,
-    name: s.name,
-    version: s.version,
-    capabilities: s.capabilities,
-    installCount: s.installCount,
-    rating: s.rating,
-  }));
 
   return (
     <div className="flex flex-col h-full overflow-hidden rounded-2xl border border-slate-700/50 bg-slate-900/30">
@@ -297,7 +289,8 @@ export function ChatAbilityPanel({ assistantId, injectedDrill }: Props) {
 
           {showConfigEditor && (
             <div className="flex-shrink-0 border-t border-slate-800/50 p-3 overflow-y-auto max-h-64">
-              <PersonaSkillsForm skills={skillItems} value={personaSkills} onChange={setPersonaSkills} />
+              {skillStatus && <p className="text-sm text-amber-400">{skillStatus}</p>}
+              <PersonaSkillsForm skills={skills} value={personaSkills} onChange={setPersonaSkills} />
               <button
                 onClick={() => navigate(`/dashboard/assistants/${assistantId}/config`)}
                 className="mt-2 text-xs text-cyan-400 hover:text-cyan-300"

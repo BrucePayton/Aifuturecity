@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Zap, GitBranch, Wrench, Send, AlertTriangle, RefreshCw, BookOpen, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { toast } from 'sonner';
-import { tasks, workspaceList } from '../../data/mockData';
+import { listOrchestrationRuns, type OrchestrationRunSnapshot } from '../../api/orchestration';
 import type { TrainingExperienceCase } from '../../api/experiences';
 import { analyzeTask, generateTaskChain, getTrainingProgress, updateTrainingProgress } from '../../api/training';
 
@@ -55,13 +55,29 @@ export function TaskCompletionPanel({ assistantId, injectedDrill }: Props) {
     setTaskDescription(`${item.scenarioPrompt}${pitfallsBlock}`);
   }, [injectedDrill]);
 
-  const assistantTaskIds = new Set(workspaceList.map((w) => w.taskId));
-  const assistantTasks = tasks.filter((t) => assistantTaskIds.has(t.id));
+  const [runs, setRuns] = useState<OrchestrationRunSnapshot[]>([]);
+  const [runStatus, setRunStatus] = useState('正在加载编排任务…');
+  useEffect(() => {
+    let active = true;
+    listOrchestrationRuns().then(items => {
+      if (!active) return;
+      setRuns(items);
+      setRunStatus(items.length ? '' : '暂无编排任务');
+    }).catch(error => {
+      if (active) setRunStatus('编排任务加载失败：' + String(error));
+    });
+    return () => { active = false; };
+  }, []);
+  const assistantTasks = runs.flatMap(({ run, tasks }) => tasks.length
+    ? tasks.map(task => ({
+        id: task.taskId,
+        title: run.title + ' · ' + task.title,
+        description: task.spec.target || run.goal,
+      }))
+    : [{ id: run.runId, title: run.title, description: run.goal }]);
 
   const handleAnalyze = async () => {
-    const desc = selectedTaskId
-      ? tasks.find((t) => t.id === selectedTaskId)?.description ?? taskDescription
-      : taskDescription;
+    const desc = taskDescription;
     if (!desc.trim()) return;
     setAnalyzing(true);
     setActionError(null);
@@ -121,13 +137,14 @@ export function TaskCompletionPanel({ assistantId, injectedDrill }: Props) {
       <div className="flex-1 flex overflow-hidden min-h-0">
         <div className="w-80 flex-shrink-0 border-r border-slate-800/50 flex flex-col">
           <div className="flex-shrink-0 p-3 border-b border-slate-800/40">
-            <span className="text-xs font-medium text-slate-400">选择已承接任务</span>
+            <span className="text-xs font-medium text-slate-400">选择工作区与编排任务</span>
           </div>
           <div className="flex-1 overflow-y-auto p-2 space-y-1">
+            {runStatus && <p className="p-2 text-xs text-amber-400">{runStatus}</p>}
             {assistantTasks.map((t) => (
               <button
                 key={t.id}
-                onClick={() => { setSelectedTaskId(t.id); setTaskDescription(t.description); setAnalyzeResult(null); setChainResult(null); }}
+                onClick={() => { setActiveDrillCase(null); setSelectedTaskId(t.id); setTaskDescription(t.description); setAnalyzeResult(null); setChainResult(null); }}
                 className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors ${
                   selectedTaskId === t.id ? 'bg-cyan-500/15 text-cyan-400' : 'text-slate-400 hover:text-slate-200'
                 }`}

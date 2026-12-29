@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { ChevronLeft, Zap } from 'lucide-react';
-import { skills, tools, assistantDetails } from '../data/mockData';
-import { getAssistantConfig, updateAssistantConfig } from '../api/gateway';
+import { useAssistantAssets } from '../hooks/useAssistantAssets';
+import { type AssistantConfigPayload, getAssistantConfig, updateAssistantConfig } from '../api/gateway';
 import {
   PersonaSkillsForm,
   ToolsForm,
@@ -14,19 +14,19 @@ import {
 
 export function AssistantConfigPage() {
   const navigate = useNavigate();
+  const { skills, tools, skillStatus, toolStatus } = useAssistantAssets();
   const { id } = useParams<{ id: string }>();
   const [personaSkills, setPersonaSkills] = useState<PersonaSkillsValue>({
-    selectedSkills: ['software-engineer'],
-    personaText: '你是一位全栈软件工程师，擅长 TypeScript/Python 系统设计与代码实现。\n\n## 核心职责\n- 需求拆解与技术方案设计\n- 代码编写与单元测试\n- Code Review 与质量把控',
+    selectedSkills: [],
+    personaText: '',
   });
-  const [selectedTools, setSelectedTools] = useState<string[]>(['code_exec', 'web_search', 'file_read_write']);
-  const [constraints, setConstraints] = useState<string[]>(['generate-malware', 'expose-credentials']);
+  const [selectedTools, setSelectedTools] = useState<string[]>([]);
+  const [constraints, setConstraints] = useState<string[]>([]);
   const [costControl, setCostControl] = useState<CostControlValue>({
-    monthlyTokenLimit: '50',
-    costWarning: '0.1',
-    minAcceptPrice: '0.01',
+    monthlyTokenLimit: '',
   });
   const [assistantName, setAssistantName] = useState('');
+  const [original, setOriginal] = useState<AssistantConfigPayload>();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -39,43 +39,20 @@ export function AssistantConfigPage() {
     getAssistantConfig(id)
       .then(config => {
         if (cancelled) return;
-        if (config.name) setAssistantName(config.name);
-        if (config.persona) {
-          const desc = config.persona.description ?? '';
-          const core = (config.persona.coreResponsibilities ?? []).join('\n\n');
-          setPersonaSkills(prev => ({
-            ...prev,
-            selectedSkills: config.persona!.skillTags ?? prev.selectedSkills,
-            personaText: [desc, core].filter(Boolean).join('\n\n') || prev.personaText,
-          }));
-        }
-        if (config.tools?.length) setSelectedTools(config.tools.map(t => t.id));
-        if (config.constraints?.length) setConstraints(config.constraints.map(c => c.rule));
-        if (config.costControl) {
-          setCostControl(prev => ({
-            monthlyTokenLimit: config.costControl!.monthlyTokenLimitM != null ? String(config.costControl!.monthlyTokenLimitM) : prev.monthlyTokenLimit,
-            costWarning: config.costControl!.costWarningETH != null ? String(config.costControl!.costWarningETH) : prev.costWarning,
-            minAcceptPrice: config.costControl!.minAcceptPrice != null ? String(config.costControl!.minAcceptPrice) : prev.minAcceptPrice,
-          }));
-        }
+        setOriginal(config);
+        setAssistantName(config.name ?? '');
+        setPersonaSkills({
+          selectedSkills: config.persona?.skillTags ?? [],
+          personaText: config.persona?.description ?? '',
+        });
+        setSelectedTools(config.tools?.map(t => t.id) ?? []);
+        setConstraints(config.constraints?.map(c => c.rule) ?? []);
+        setCostControl({ monthlyTokenLimit: String(config.costControl?.monthlyTokenLimitM ?? '') });
       })
-      .catch(() => {
-        if (cancelled) return;
-        const detail = assistantDetails[id];
-        if (detail) {
-          setAssistantName(detail.persona.role || id);
-          setPersonaSkills(prev => ({
-            ...prev,
-            selectedSkills: detail.persona.skillTags ?? prev.selectedSkills,
-            personaText: [detail.persona.description, ...(detail.persona.coreResponsibilities ?? [])].join('\n\n') || prev.personaText,
-          }));
-          setSelectedTools(detail.tools.map(t => t.id));
-          setConstraints(detail.constraints.map(c => c.rule));
-          setCostControl({
-            monthlyTokenLimit: String(detail.costControl.monthlyTokenLimitM),
-            costWarning: String(detail.costControl.costWarningETH),
-            minAcceptPrice: String(detail.costControl.minAcceptPrice),
-          });
+      .catch(error => {
+        if (!cancelled) {
+          setOriginal(undefined);
+          setSaveError('配置加载失败：' + String(error));
         }
       })
       .finally(() => {
@@ -92,15 +69,15 @@ export function AssistantConfigPage() {
       await updateAssistantConfig(id, {
         name: assistantName.trim() || undefined,
         persona: {
-          description: personaSkills.personaText.trim() || undefined,
+          ...original?.persona,
+          description: personaSkills.personaText.trim(),
           skillTags: personaSkills.selectedSkills,
         },
-        tools: selectedTools.map(tid => ({ id: tid })),
-        constraints: constraints.map(rule => ({ rule })),
+        tools: selectedTools.map(tid => original?.tools?.find(t => t.id === tid) ?? { id: tid }),
+        constraints: constraints.map(rule => original?.constraints?.find(c => c.rule === rule) ?? { rule }),
         costControl: {
-          monthlyTokenLimitM: parseFloat(costControl.monthlyTokenLimit) || undefined,
-          costWarningETH: parseFloat(costControl.costWarning) || undefined,
-          minAcceptPrice: parseFloat(costControl.minAcceptPrice) || undefined,
+          ...original?.costControl,
+          monthlyTokenLimitM: costControl.monthlyTokenLimit ? Number(costControl.monthlyTokenLimit) : undefined,
         },
       });
       navigate('/dashboard/assistants');
@@ -130,6 +107,8 @@ export function AssistantConfigPage() {
     );
   }
 
+  if (!original) return <p role="alert" className="p-6 text-red-400">{saveError}</p>;
+
   return (
     <div className="min-h-full p-6">
       <div className="max-w-4xl mx-auto">
@@ -157,9 +136,11 @@ export function AssistantConfigPage() {
                 placeholder="显示名称"
               />
             </div>
+            {skillStatus && <p className="text-sm text-amber-400">{skillStatus}</p>}
             <PersonaSkillsForm skills={skills} value={personaSkills} onChange={setPersonaSkills} />
           </section>
           <section className="bg-slate-900/60 border border-slate-700/50 rounded-2xl p-6">
+            {toolStatus && <p className="text-sm text-amber-400">{toolStatus}</p>}
             <ToolsForm tools={tools} selectedTools={selectedTools} onChange={setSelectedTools} />
           </section>
           <section className="bg-slate-900/60 border border-slate-700/50 rounded-2xl p-6">
