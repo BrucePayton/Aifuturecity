@@ -1,3 +1,5 @@
+import { AssetChoices, type Asset } from '../components/AssetChoices';
+import { ProjectRoster } from '../components/ProjectRoster';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import {
@@ -15,6 +17,7 @@ import {
   createProjectSpace,
   updateProjectSpace,
   type ProjectAccessPolicy,
+  type GitProviderKind,
   type ProjectSpace,
 } from '../api/projects';
 import { useProjectSpaces } from '../hooks/useProjectSpaces';
@@ -38,43 +41,6 @@ const primary = 'bg-cyan-400 text-slate-950 hover:bg-cyan-300';
 type Action =
   | { kind: 'create'; project?: undefined }
   | { kind: 'edit' | 'archive'; project: ProjectSpace };
-type Asset = { id: string; name: string };
-
-function AssetChoices({
-  name,
-  title,
-  items,
-  selected = [],
-}: {
-  name: string;
-  title: string;
-  items: Asset[];
-  selected?: string[];
-}) {
-  const choices = new Map(items.map((item) => [item.id, item.name]));
-  for (const id of selected)
-    if (!choices.has(id)) choices.set(id, id + '（非活跃）');
-  return (
-    <fieldset className="min-w-0">
-      <legend>{title}</legend>
-      <div className="mt-1 max-h-32 overflow-auto rounded-lg border border-slate-700 p-3 space-y-2">
-        {!choices.size && <span className="text-slate-400">暂无活跃资产</span>}
-        {[...choices].map(([id, label]) => (
-          <label className="flex gap-2 break-all" key={id}>
-            <input
-              type="checkbox"
-              name={name}
-              value={id}
-              defaultChecked={selected.includes(id)}
-            />
-            {label}
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  );
-}
-
 function ProjectDialog({
   action,
   close,
@@ -118,6 +84,11 @@ function ProjectDialog({
           name: value('name'),
           slug: value('slug'),
           repoUrl: value('repoUrl'),
+          gitProvider: value('gitProvider') as GitProviderKind,
+          gitApiBaseUrl: value('gitApiBaseUrl'),
+          gitRepoPath: value('gitRepoPath'),
+          gitTokenEnvRef: value('gitTokenEnvRef'),
+          autoCreatePr: data.has('autoCreatePr'),
           description: value('description'),
           defaultBranch: value('defaultBranch') || 'main',
           defaultGateCommand: value('defaultGateCommand'),
@@ -139,6 +110,53 @@ function ProjectDialog({
           throw new Error('名称、slug 和仓库地址不能为空');
         if (/^\w+:\/\/[^/]*@/.test(input.repoUrl))
           throw new Error('仓库地址禁止内嵌凭证');
+        const {
+          gitProvider,
+          gitApiBaseUrl,
+          gitRepoPath,
+          gitTokenEnvRef,
+          autoCreatePr,
+        } = input;
+        if (
+          gitTokenEnvRef &&
+          (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(gitTokenEnvRef) ||
+            /^(gh[pousr]_|github_pat_|glpat-|[a-f0-9]{32,}$)/i.test(
+              gitTokenEnvRef,
+            ))
+        )
+          throw new Error('只允许填写网关批准的环境变量名，禁止明文密钥');
+        if (gitApiBaseUrl) {
+          if (
+            !/^https:\/\//i.test(gitApiBaseUrl) ||
+            /[?#\\\s@]/.test(gitApiBaseUrl)
+          )
+            throw new Error('请填写不带凭证和查询参数的 HTTPS API 根地址');
+          const url = new URL(gitApiBaseUrl);
+          if (
+            url.protocol !== 'https:' ||
+            url.username ||
+            url.password ||
+            url.search ||
+            url.hash
+          )
+            throw new Error('请填写不带凭证和查询参数的 HTTPS API 根地址');
+        }
+        if (
+          gitRepoPath &&
+          (!/^[\w.-]+(?:\/[\w.-]+)+$/.test(gitRepoPath) ||
+            gitRepoPath
+              .split('/')
+              .some((part) => part === '.' || part === '..'))
+        )
+          throw new Error('仓库路径需包含命名空间，例如 org/repo');
+        if (
+          autoCreatePr &&
+          (gitProvider === 'none' ||
+            !gitApiBaseUrl ||
+            !gitRepoPath ||
+            !gitTokenEnvRef)
+        )
+          throw new Error('自动提单需要提供方、API 根地址、仓库路径和凭证引用');
         if (p) await updateProjectSpace(p.projectId, input);
         else await createProjectSpace(input);
       }
@@ -233,6 +251,60 @@ function ProjectDialog({
                 />
                 允许 Run 开启自动合并
               </label>
+              <fieldset className="sm:col-span-2 grid gap-3 sm:grid-cols-2 rounded-xl border border-slate-700 p-4">
+                <legend className="text-cyan-300 px-2">
+                  Git Provider · 自动提 MR/PR
+                </legend>
+                <label>
+                  提供方
+                  <select
+                    className={field}
+                    name="gitProvider"
+                    defaultValue={p?.gitProvider ?? 'none'}
+                  >
+                    {['none', 'github', 'gitlab', 'gitea'].map((k) => (
+                      <option key={k}>{k}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  HTTPS API 根地址
+                  <input
+                    className={field}
+                    name="gitApiBaseUrl"
+                    type="url"
+                    defaultValue={p?.gitApiBaseUrl}
+                    placeholder="https://api.github.com"
+                  />
+                </label>
+                <label>
+                  仓库路径
+                  <input
+                    className={field}
+                    name="gitRepoPath"
+                    defaultValue={p?.gitRepoPath}
+                    placeholder="org/repo"
+                  />
+                </label>
+                <label>
+                  环境变量名（严禁明文密钥）
+                  <input
+                    className={field}
+                    name="gitTokenEnvRef"
+                    autoComplete="off"
+                    defaultValue={p?.gitTokenEnvRef}
+                    placeholder="AIFC_ORDERS_GIT_TOKEN"
+                  />
+                </label>
+                <label className="sm:col-span-2 flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    name="autoCreatePr"
+                    defaultChecked={p?.autoCreatePr}
+                  />
+                  门禁通过并成功发布分支后自动创建 MR/PR
+                </label>
+              </fieldset>
               {assets ? (
                 <>
                   <AssetChoices
@@ -292,6 +364,7 @@ function ProjectDialog({
 
 export function ProjectsPage() {
   const { projects, loading, error, reload } = useProjectSpaces();
+  const [team, setTeam] = useState<ProjectSpace>();
   const [action, setAction] = useState<Action>();
   return (
     <div className="p-6 space-y-6 text-slate-200">
@@ -361,6 +434,12 @@ export function ProjectsPage() {
               MCP {p.defaultMcpIds.length}　Skills {p.defaultSkillIds.length}　
               {p.allowAutoMerge ? '允许' : '禁止'}自动合并
             </p>
+            <Button
+              className="bg-slate-800 text-cyan-300 hover:bg-slate-700"
+              onClick={() => setTeam(p)}
+            >
+              Agent Team 编队与花名册
+            </Button>
             <footer className="flex flex-wrap items-center mt-auto pt-4 border-t border-slate-800">
               {p.status === 'archived' ? (
                 <span>已归档</span>
@@ -400,6 +479,9 @@ export function ProjectsPage() {
           </article>
         ))}
       </div>
+      {team && (
+        <ProjectRoster project={team} close={() => setTeam(undefined)} />
+      )}
       {action && (
         <ProjectDialog
           action={action}

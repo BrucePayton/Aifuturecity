@@ -1,3 +1,6 @@
+import { botRoles } from '../api/bots';
+import type { BotAssignment } from '../api/orchestration';
+import { useProjectRoster } from '../hooks/useProjectRoster';
 import { getProjectSpace, type ProjectSpace } from '../api/projects';
 import type { VerificationReceipt } from '../api/orchestration';
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -127,12 +130,36 @@ const WORKTREE_LEASE_BADGES: Record<
   },
 };
 
+function AssignmentBadge({ assignment, address }: { assignment: BotAssignment; address?: string }) {
+  const target = assignment.assignedBotAddress || address;
+  return (
+    <>
+      {(target || assignment.assignedBotId) && (
+        <span className="inline-block rounded bg-indigo-400/15 px-2 py-1 text-xs text-indigo-200">
+          {target ? '@' + target : assignment.assignedBotId}
+        </span>
+      )}
+      {assignment.routedViaFailover && <span className="text-xs text-amber-300">备用节点漂移</span>}
+    </>
+  );
+}
+
 function PublishedBranch({ receipt }: { receipt?: VerificationReceipt }) {
-  if (!receipt?.publishedBranch && !receipt?.prTitle && !receipt?.prBody) return null;
+  if (!receipt?.prState && !receipt?.publishedBranch && !receipt?.prTitle && !receipt?.prBody) return null;
   return (
     <div className="text-xs space-y-1 break-words rounded-lg bg-cyan-500/10 p-3">
+      {receipt.prState === 'opened' && (
+        receipt.prUrl && /^https?:\/\/[^/\s]+/i.test(receipt.prUrl) ? (
+          <a className="inline-block rounded-md bg-emerald-400/15 px-2 py-1 text-emerald-200 underline"
+            href={receipt.prUrl} target="_blank" rel="noopener noreferrer" title={receipt.prProvider}>
+            MR/PR {receipt.prNumber != null && '#' + receipt.prNumber} 已创建 ↗
+          </a>
+        ) : <p>MR/PR 已创建，链接不可用</p>
+      )}
+      {receipt.prState === 'draft_only' && <p className="text-amber-300">MR/PR 仅草稿 · {receipt.prError || '分支已发布，未创建远端请求'}</p>}
+      {receipt.prState === 'failed' && <p className="text-red-300">MR/PR 创建失败 · {receipt.prError || '网关未返回原因'}</p>}
       {receipt.publishedBranch && <p className="text-cyan-300">已发布特性分支　<code>{receipt.publishedBranch}</code></p>}
-      {receipt.prTitle && <p className="text-slate-100">PR 草稿标题　{receipt.prTitle}</p>}
+      {receipt.prTitle && <p className="text-slate-100">MR/PR 标题　{receipt.prTitle}</p>}
       {receipt.prBody && <p className="text-slate-300 whitespace-pre-wrap">PR 摘要　{receipt.prBody}</p>}
     </div>
   );
@@ -340,6 +367,12 @@ export function Workspace() {
   // Only initialize defaults when entering a Run. WS refreshes must preserve local overrides.
   const runId = snapshot?.run.runId;
   const projectId = snapshot?.run.projectId;
+  const roster = useProjectRoster(projectId);
+  const [assignment, setAssignment] = useState<{ runId: string; botId: string }>();
+  const botId = assignment?.runId === runId ? assignment?.botId : undefined;
+  const expert = roster.items?.find(b => b.botId === botId);
+  const unavailable = !!botId && (!expert?.activeTargetNodeId || expert.paused);
+  const botAddress = (id?: string) => roster.items?.find(b => b.botId === id)?.address;
   const [projectRevision, setProjectRevision] = useState(0);
   useEffect(() => {
     let current = true;
@@ -589,15 +622,18 @@ export function Workspace() {
     try {
       setError(null);
       const mountedAssetIds = buildMountedAssetIds();
+      if (unavailable) throw new Error('所选专家当前不可用，请重新选择');
       const res = await startWorkerDispatch(snapshot.run.runId, {
         taskId,
-        nodeId: selectedNodeId || undefined,
+        assignedBotId: expert?.botId,
+        assignedBotAddress: expert?.address,
+        nodeId: expert ? undefined : selectedNodeId || undefined,
         command: dispatchCommand.trim() || undefined,
         repoRoot: snapshot.run.projectId
           ? undefined
           : dispatchRepoRoot.trim() || selectedNode?.repoRoots?.[0] || undefined,
         gateCommand: dispatchGateCommand.trim() || undefined,
-        agentDialect: selectedDialect,
+        agentDialect: expert?.dialect ?? selectedDialect,
         priority: selectedPriority,
         mountedAssetIds,
         worktreeMode: selectedWorktreeMode,
@@ -763,7 +799,7 @@ export function Workspace() {
         dispatchId,
         forceAfterHumanConfirm,
         {
-          nodeId: selectedNodeId || undefined,
+          nodeId: botId ? undefined : selectedNodeId || undefined,
           command: dispatchCommand.trim() || undefined,
           repoRoot: snapshot?.run.projectId ? undefined : dispatchRepoRoot.trim() || undefined,
         },
@@ -906,11 +942,37 @@ export function Workspace() {
               {tickingScheduler ? '撮合中...' : '闲时调度'}
             </button>
 
+            {projectId && (
+              <div className="text-xs max-w-full space-y-1">
+                <label>指派项目专家 Bot (@bot:&lt;slug&gt;)
+                  <select className="block mt-1 bg-slate-900 border border-slate-700 rounded-lg p-2 max-w-full w-72"
+                    value={botId || ''}
+                    onChange={e => setAssignment({ runId: snapshot.run.runId, botId: e.target.value })}>
+                    <option value="">不额外指派 · 沿用任务设置</option>
+                    {botId && !expert && <option disabled value={botId}>已选专家不可用</option>}
+                    {roster.items?.map(b => (
+                      <option key={b.botId} value={b.botId} disabled={b.paused || !b.activeTargetNodeId}>
+                        @{b.address} · {botRoles[b.teamRole]} · {b.paused ? '已暂停' : b.activeTargetNodeId || '无可用终端'} · {b.specialty}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {expert && (
+                  <p className="max-w-72 break-all text-cyan-300">
+                    {expert.name} · {botRoles[expert.teamRole]} · {expert.activeTargetNodeId || '无可用终端'}
+                    {expert.specialty && <span className="block text-slate-400">{expert.specialty}</span>}
+                  </p>
+                )}
+                {roster.error && <button className="text-red-300" onClick={roster.reload}>花名册加载失败 · {roster.error} · 重试</button>}
+                {unavailable && <p className="text-amber-300">专家不可用，请重新选择</p>}
+              </div>
+            )}
             {/* Online Host Node Selector (`GET /api/nodes`) */}
             <div className="flex items-center gap-1.5 bg-slate-900 border border-cyan-500/30 rounded-xl px-2.5 py-1.5">
               <Server size={13} className="text-cyan-400 flex-shrink-0" />
               <select
-                value={selectedNodeId}
+                disabled={!!botId}
+                value={botId ? '' : selectedNodeId}
                 onChange={(e) => setSelectedNodeId(e.target.value)}
                 className="bg-transparent text-xs text-slate-100 outline-none max-w-[230px]"
                 title="选择 AIFutureCity 多终端执行节点 (/api/nodes)"
@@ -965,7 +1027,8 @@ export function Workspace() {
             </button>
 
             <select
-              value={selectedDialect}
+              disabled={!!botId}
+              value={expert?.dialect ?? selectedDialect}
               onChange={(e) =>
                 setSelectedDialect(e.target.value as AgentDialectId)
               }
@@ -1327,6 +1390,7 @@ export function Workspace() {
                   {task.title}
                 </div>
 
+                <AssignmentBadge assignment={task} address={botAddress(task.assignedBotId)} />
                 <PublishedBranch receipt={task.receipt} />
                 <div className="text-[11px] text-slate-400 truncate flex items-center justify-between gap-2">
                   <span className="truncate">
@@ -1392,6 +1456,7 @@ export function Workspace() {
                   </span>
                   {canSpawn && (!snapshot.run.projectId || project?.status === 'active') && (
                     <button
+                      disabled={unavailable}
                       onClick={() => void handleStartTask(task.taskId)}
                       className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 flex items-center gap-1 text-[11px] flex-shrink-0"
                     >
@@ -1701,6 +1766,7 @@ export function Workspace() {
                         <span className="text-white font-medium flex items-center gap-1.5 flex-wrap">
                           <Cpu size={13} className="text-cyan-400" />
                           {d.dispatchId} · {d.agentDialect}
+                          <AssignmentBadge assignment={d} address={botAddress(d.assignedBotId)} />
                           {d.nodeId && (
                             <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 font-mono">
                               @{d.nodeId}

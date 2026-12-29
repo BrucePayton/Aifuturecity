@@ -1,5 +1,6 @@
 import { apiFetch } from './client';
 
+export type GitProviderKind = 'none' | 'github' | 'gitlab' | 'gitea';
 export type ProjectAccessPolicy = 'tenant_open' | 'team_only' | 'allowlist';
 export type ProjectSpaceStatus = 'active' | 'archived';
 
@@ -10,6 +11,11 @@ export interface ProjectSpace {
   name: string;
   description: string;
   repoUrl: string;
+  gitProvider?: GitProviderKind;
+  gitApiBaseUrl?: string;
+  gitRepoPath?: string;
+  gitTokenEnvRef?: string;
+  autoCreatePr?: boolean;
   defaultBranch: string;
   defaultGateCommand: string;
   defaultMcpIds: string[];

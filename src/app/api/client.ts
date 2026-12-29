@@ -429,7 +429,8 @@ export async function apiFetch<T = unknown>(
         tenantId: effectiveTenantId,
         role: state.role,
       });
-      return await apiFetch<T>(pathOrUrl, {
+      // Preserve the retried response (including Bot Home CAS 409) outside the refresh catch.
+      return apiFetch<T>(pathOrUrl, {
         ...options,
         skipAuthRefresh: true,
       });

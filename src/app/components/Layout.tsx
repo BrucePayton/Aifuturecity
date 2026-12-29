@@ -15,6 +15,7 @@ import { useNotifications } from '../hooks/useNotifications';
 const navItems = [
   { to: '/dashboard', icon: LayoutDashboard, label: '控制台' },
   { to: '/cluster', icon: Server, label: '集群管理' },
+  { to: '/bots', icon: Bot, label: '专家 Bot' },
   { to: '/projects', icon: FolderGit2, label: '项目空间' },
   { to: '/workspace', icon: Terminal, label: '协作工作台' },
   { to: '/queue', icon: ListOrdered, label: '任务队列' },

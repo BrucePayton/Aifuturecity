@@ -1,5 +1,5 @@
 import { apiFetch } from './client';
-import type { DetectedAgentInfo } from './projects';
+import type { DetectedAgentInfo, GitProviderKind } from './projects';
 import { wsHub } from './ws-hub';
 import type { MountedAssetIds } from './assets';
 
@@ -195,12 +195,23 @@ export type VerificationReceipt = {
   publishedBranch?: string;
   prTitle?: string;
   prBody?: string;
+  prUrl?: string;
+  prNumber?: number;
+  prProvider?: GitProviderKind;
+  prState?: 'opened' | 'draft_only' | 'failed';
+  prError?: string;
   reworkAttempt?: number;
   distilledExperienceId?: string;
   verifiedAt: number;
 };
 
-export type OrchestrationTask = {
+export type BotAssignment = {
+  assignedBotId?: string;
+  assignedBotAddress?: string;
+  routedViaFailover?: boolean;
+};
+
+export type OrchestrationTask = BotAssignment & {
   taskId: string;
   runId: string;
   title: string;
@@ -238,7 +249,7 @@ export type WorkerLivenessState =
   | 'confirmed_exited'
   | 'unverifiable';
 
-export type WorkerDispatch = {
+export type WorkerDispatch = BotAssignment & {
   dispatchId: string;
   runId: string;
   taskId: string;
@@ -419,7 +430,8 @@ export async function fetchExecutionNodes(query?: {
   const data = await apiFetch<ListNodesResponse>(`/api/nodes${qs}`, {
     cache: 'no-store',
   });
-  return Array.isArray(data?.nodes) ? data.nodes : [];
+  if (!Array.isArray(data?.nodes)) throw new Error('网关节点列表格式错误');
+  return data.nodes;
 }
 
 export async function fetchOrchestrationRuns(
@@ -447,6 +459,20 @@ export async function fetchOrchestrationRun(
 }
 
 export async function createOrchestrationRun(input: RunProjectOptions & {
+  tasks?: Array<Pick<BotAssignment, 'assignedBotId' | 'assignedBotAddress'> & {
+    key?: string;
+    title: string;
+    dependsOnKeys?: string[];
+    preferredDialect?: AgentDialectId;
+    worktreeMode?: WorktreeIsolationMode;
+    priority?: DispatchPriority;
+    maxReworkAttempts?: number;
+    autoMerge?: boolean;
+    autoSchedule?: boolean;
+    mountedAssetIds?: MountedAssetIds;
+    disableExperienceInjection?: boolean;
+    spec?: Partial<TaskSpec>;
+  }>;
   title: string;
   goal?: string;
   repository?: string;
@@ -490,7 +516,7 @@ export async function triggerSchedulerTick(input?: {
 
 export async function startWorkerDispatch(
   runId: string,
-  input: {
+  input: BotAssignment & {
     taskId: string;
     nodeId?: string;
     command?: string;
