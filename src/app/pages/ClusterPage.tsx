@@ -1,3 +1,4 @@
+import { ResourceGuardrails } from '../components/ResourceGuardrails';
 import { NodePairingDialog } from '../components/NodePairingDialog';
 import { revokeNodeCredential } from '../api/projects';
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -195,7 +196,7 @@ function getNodeStatusBadge(status: NodeStatus) {
 }
 
 export function ClusterPage() {
-  const { tenantId } = useAuth();
+  const { tenantId, hasPermission } = useAuth();
   const [revoking, setRevoking] = useState<string>();
   const [nodes, setNodes] = useState<NodeSummary[]>([]);
   const [availabilityFilter, setAvailabilityFilter] =
@@ -453,6 +454,7 @@ export function ClusterPage() {
 
   return (
     <div className="container mx-auto py-6 px-4 space-y-6">
+      <ResourceGuardrails />
       <div className="flex justify-between items-center flex-wrap gap-4">
         <div>
           <h1 className="text-3xl font-bold flex items-center gap-3 flex-wrap">
@@ -475,7 +477,7 @@ export function ClusterPage() {
         </div>
 
         <div className="flex gap-2 flex-wrap">
-          <NodePairingDialog key={tenantId} />
+          {hasPermission('node:pair') ? <NodePairingDialog key={tenantId} /> : <Button disabled>配对节点 · 缺少 node:pair 权限</Button>}
           <Button
             variant="default"
             onClick={() => void handleTriggerSchedulerTick()}
@@ -996,9 +998,9 @@ export function ClusterPage() {
                             <Badge className="bg-cyan-500/10 text-cyan-300">按需镜像物化</Badge>
                           )}
                           <Button size="sm" variant="ghost" className="ml-auto text-red-400"
-                            disabled={!!revoking || node.credentialRevoked}
+                            disabled={!hasPermission('node:revoke') || !!revoking || node.credentialRevoked}
                             onClick={() => void revoke(node.nodeId)}>
-                            {node.credentialRevoked ? '凭证已吊销' : revoking === node.nodeId ? '吊销中…' : '吊销凭证/下线'}
+                            {!hasPermission('node:revoke') ? '吊销凭证 · 仅组织管理员' : node.credentialRevoked ? '凭证已吊销' : revoking === node.nodeId ? '吊销中…' : '吊销凭证/下线'}
                           </Button>
                         </div>
                         <div className="flex flex-wrap gap-2 text-xs items-center">

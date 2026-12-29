@@ -42,10 +42,10 @@ import {
 } from "lucide-react";
 import { skillMarketplaceApi, Team, TeamMember, TeamInput, TeamMemberRole } from "../api/skill-marketplace";
 
-// 当前用户 ID（实际应从 auth context 获取）
-const CURRENT_USER_ID = "user-001";
+import { useAuth } from "../context/AuthContext";
 
 export function TeamPage() {
+  const { userId: CURRENT_USER_ID } = useAuth();
   const [teams, setTeams] = useState<Team[]>([]);
   const [selectedTeam, setSelectedTeam] = useState<Team | null>(null);
   const [members, setMembers] = useState<TeamMember[]>([]);

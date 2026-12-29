@@ -36,10 +36,6 @@ export type WsHubEventName =
   | "team.member_joined"
   | "team.member_left"
   | "team.invited"
-  | "order.created"
-  | "order.paid"
-  | "order.completed"
-  | "wallet.updated"
   | "notification"
   | "connect.challenge"
   | (string & {});
@@ -294,6 +290,7 @@ class GatewayWsHub {
     }
     const nextToken = getValidAuthToken();
     if (!nextToken) {
+      this.disconnect();
       return;
     }
 

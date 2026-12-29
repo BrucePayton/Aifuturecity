@@ -8,14 +8,29 @@ import {
 } from "react";
 import { toast } from "sonner";
 import {
+  ApiError,
   DEFAULT_TENANT_ID,
   DEFAULT_USER_ID,
+  enableDevRefresh,
   getAuthState,
+  getValidAuthToken,
   onUnauthorizedError,
   requestDevToken,
   setAuthState,
   subscribeAuthState,
 } from "../api/client";
+import {
+  exchangeSsoLogin,
+  fetchAuthMe,
+  fetchAuthProviders,
+  getPermissionsForRole,
+  normalizeEnterpriseRole,
+  type AuthMeUser,
+  type EnterprisePermission,
+  type EnterpriseRole,
+  type ListAuthProvidersResponse,
+  type SsoExchangeRequest,
+} from "../api/enterprise";
 
 export interface User {
   id: string;
@@ -25,7 +40,7 @@ export interface User {
   tenantId?: string;
   role?: string;
 }
-
+type Overrides = { userId?: string; tenantId?: string; role?: string };
 export interface AuthContextType {
   user: User | null;
   token: string | null;
@@ -35,222 +50,222 @@ export interface AuthContextType {
   loading: boolean;
   authError: string | null;
   isAuthenticated: boolean;
+  normalizedRole: EnterpriseRole;
+  permissions: readonly EnterprisePermission[];
+  hasPermission: (perm: string) => boolean;
+  providers?: ListAuthProvidersResponse;
+  devEnabled: boolean;
+  loginWithSso: (payload: SsoExchangeRequest) => Promise<void>;
+  switchRole: (role: EnterpriseRole) => Promise<boolean>;
+  logout: () => void;
   setUser: (user: User | null) => void;
-  setTenantId: (nextTenantId: string) => Promise<void>;
-  refreshDevToken: (overrides?: {
-    userId?: string;
-    tenantId?: string;
-    role?: string;
-  }) => Promise<string | null>;
+  setTenantId: (tenantId: string) => Promise<void>;
+  refreshDevToken: (overrides?: Overrides) => Promise<string | null>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
-interface AuthProviderProps {
-  children: ReactNode;
-  defaultUserId?: string;
-  defaultTenantId?: string;
-}
-
-function readStoredUser(): User | null {
-  if (typeof window === "undefined" || typeof localStorage === "undefined") {
-    return null;
-  }
-  try {
-    const raw = localStorage.getItem("aifc_user");
-    return raw ? (JSON.parse(raw) as User) : null;
-  } catch {
-    return null;
-  }
-}
-
-function persistStoredUser(user: User | null): void {
-  if (typeof window === "undefined" || typeof localStorage === "undefined") {
-    return;
-  }
-  try {
-    if (user) {
-      localStorage.setItem("aifc_user", JSON.stringify(user));
-    } else {
-      localStorage.removeItem("aifc_user");
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
+const sessionKey = "aifc_login_method";
 export function AuthProvider({
   children,
   defaultUserId,
   defaultTenantId,
-}: AuthProviderProps) {
-  const initialAuth = getAuthState();
-  const [token, setToken] = useState<string | null>(initialAuth.token);
-  const [tenantId, setTenantIdState] = useState<string>(
-    initialAuth.tenantId || defaultTenantId || DEFAULT_TENANT_ID,
-  );
-  const [userId, setUserIdState] = useState<string>(
-    initialAuth.userId || defaultUserId || DEFAULT_USER_ID,
-  );
-  const [role, setRoleState] = useState<string>(initialAuth.role || "admin");
-  const [user, setUserState] = useState<User | null>(() => {
-    const stored = readStoredUser();
-    if (stored) return stored;
-    return {
-      id: initialAuth.userId || defaultUserId || DEFAULT_USER_ID,
-      displayName: "Dev Operator",
-      tenantId: initialAuth.tenantId || defaultTenantId || DEFAULT_TENANT_ID,
-      role: initialAuth.role || "admin",
-    };
-  });
-  const [loading, setLoading] = useState<boolean>(!initialAuth.token);
-  const [authError, setAuthError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const unsubState = subscribeAuthState((snapshot) => {
-      setToken(snapshot.token);
-      setTenantIdState(snapshot.tenantId);
-      setUserIdState(snapshot.userId);
-      setRoleState(snapshot.role);
-      setUserState((prev) => {
-        const next: User = {
-          id: snapshot.userId,
-          displayName: prev?.displayName || "Dev Operator",
-          email: prev?.email,
-          avatarUrl: prev?.avatarUrl,
-          tenantId: snapshot.tenantId,
-          role: snapshot.role,
-        };
-        persistStoredUser(next);
-        return next;
-      });
+}: {
+  children: ReactNode;
+  defaultUserId?: string;
+  defaultTenantId?: string;
+}) {
+  const [state, setState] = useState(getAuthState);
+  const [verified, setVerified] = useState(false);
+  const [profile, setProfile] = useState<AuthMeUser>();
+  const [providers, setProviders] = useState<ListAuthProvidersResponse>();
+  const [loading, setLoading] = useState(true);
+  const [authError, setError] = useState<string | null>(null);
+  const devEnabled =
+    providers?.nodeEnv !== "production" &&
+    !!providers?.providers.some((p) => p.id === "dev_token" && p.enabled);
+  const logout = useCallback(() => {
+    enableDevRefresh(false);
+    setVerified(false);
+    localStorage.setItem(sessionKey, "signed_out");
+    localStorage.removeItem("aifc_user");
+    setProfile(undefined);
+    setAuthState({
+      token: null,
+      expiresAt: null,
+      userId: DEFAULT_USER_ID,
+      tenantId: DEFAULT_TENANT_ID,
+      role: "developer",
     });
-
-    const unsubUnauth = onUnauthorizedError((err) => {
-      setAuthError(err.message);
-    });
-
-    return () => {
-      unsubState();
-      unsubUnauth();
-    };
+    setError(null);
   }, []);
-
   const refreshDevToken = useCallback(
-    async (overrides?: {
-      userId?: string;
-      tenantId?: string;
-      role?: string;
-    }): Promise<string | null> => {
+    async (overrides?: Overrides) => {
       try {
-        setAuthError(null);
-        const current = getAuthState();
-        const res = await requestDevToken({
-          userId: overrides?.userId ?? current.userId ?? defaultUserId ?? DEFAULT_USER_ID,
-          tenantId:
-            overrides?.tenantId ?? current.tenantId ?? defaultTenantId ?? DEFAULT_TENANT_ID,
-          role: overrides?.role ?? current.role ?? "admin",
-        });
-        return res.token;
+        setError(null);
+        const result = await requestDevToken(overrides);
+        localStorage.setItem(sessionKey, "dev_token");
+        enableDevRefresh(true);
+        setVerified(true);
+        setProfile(undefined);
+        return result.token;
       } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : "无法从网关签发开发态访问凭证";
-        setAuthError(msg);
+        if (
+          err instanceof ApiError &&
+          err.status === 403 &&
+          err.code === "DEV_TOKEN_DISABLED_IN_PRODUCTION"
+        ) {
+          enableDevRefresh(false);
+          setProviders((prev) => prev && { ...prev, nodeEnv: "production" });
+          if (!getValidAuthToken()) logout();
+        }
+        setError(err instanceof Error ? err.message : "无法签发开发凭证");
         return null;
       }
     },
-    [defaultTenantId, defaultUserId],
+    [logout],
   );
 
   useEffect(() => {
-    const current = getAuthState();
-    const isValid =
-      Boolean(current.token) &&
-      (current.expiresAt == null || Date.now() + 5_000 < current.expiresAt);
-
-    if (isValid) {
-      setLoading(false);
-      return;
-    }
-
-    let cancelled = false;
-    setLoading(true);
-    void refreshDevToken().finally(() => {
-      if (!cancelled) {
-        setLoading(false);
-      }
+    const unsub = subscribeAuthState(setState);
+    const off = onUnauthorizedError((err) => {
+      logout();
+      setError(err.message);
     });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [refreshDevToken]);
-
-  const handleSetUser = useCallback((newUser: User | null) => {
-    setUserState(newUser);
-    persistStoredUser(newUser);
-    if (newUser) {
-      setAuthState({
-        userId: newUser.id,
-        tenantId: newUser.tenantId || getAuthState().tenantId,
-        role: newUser.role || getAuthState().role,
-      });
-    } else {
-      setAuthState({ token: null, expiresAt: null });
-    }
-  }, []);
-
-  const setTenantId = useCallback(
-    async (nextTenantId: string): Promise<void> => {
-      const normalized = nextTenantId.trim() || DEFAULT_TENANT_ID;
-      setAuthState({ tenantId: normalized });
-      const minted = await refreshDevToken({ tenantId: normalized });
-      if (minted) {
-        toast.success(`已切换租户上下文: ${normalized}`);
-      } else {
-        toast.warning(
-          `已更新本地 X-Tenant-Id (${normalized})，但网关未重新签发 JWT`,
+    let live = true;
+    async function init() {
+      const config = await fetchAuthProviders();
+      if (!live) return;
+      setProviders(config);
+      const dev =
+        config.nodeEnv !== "production" &&
+        config.providers.some((p) => p.id === "dev_token" && p.enabled);
+      const method = localStorage.getItem(sessionKey);
+      if (getValidAuthToken()) {
+        const me = await fetchAuthMe();
+        if (!live) return;
+        if (!me.authenticated) {
+          logout();
+          return;
+        }
+        setVerified(true);
+        setProfile(me.user);
+        setAuthState({
+          role: me.user.role,
+          userId: me.user.userId,
+          tenantId: me.user.tenantId,
+        });
+        enableDevRefresh(
+          dev && (me.user.ssoProvider ?? method) === "dev_token",
         );
+      } else if (
+        dev &&
+        location.pathname !== "/login" &&
+        (!method || method === "dev_token")
+      ) {
+        await refreshDevToken({
+          userId: defaultUserId,
+          tenantId: defaultTenantId,
+        });
       }
-    },
-    [refreshDevToken],
-  );
+    }
+    void init()
+      .catch((err) => {
+        if (live) setError(err.message);
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+      unsub();
+      off();
+    };
+  }, [defaultUserId, defaultTenantId, logout, refreshDevToken]);
 
+  async function loginWithSso(payload: SsoExchangeRequest) {
+    const { token, expiresAt, user } = await exchangeSsoLogin(payload);
+    enableDevRefresh(false);
+    localStorage.setItem(sessionKey, payload.provider);
+    setVerified(true);
+    setProfile(user);
+    setAuthState({
+      token,
+      expiresAt,
+      userId: user.userId,
+      tenantId: user.tenantId,
+      role: user.role,
+    });
+    setError(null);
+  }
+  const normalizedRole =
+    profile?.normalizedRole ?? normalizeEnterpriseRole(state.role);
+  const isAuthenticated = verified && !!state.token;
+  const permissions = isAuthenticated
+    ? (profile?.permissions ?? getPermissionsForRole(normalizedRole))
+    : [];
+  const user = isAuthenticated
+    ? {
+        id: state.userId,
+        displayName: profile?.displayName || state.userId,
+        email: profile?.email,
+        tenantId: state.tenantId,
+        role: state.role,
+      }
+    : null;
   return (
     <AuthContext.Provider
       value={{
+        ...state,
         user,
-        token,
-        tenantId,
-        userId,
-        role,
         loading,
         authError,
-        isAuthenticated: Boolean(token || user),
-        setUser: handleSetUser,
-        setTenantId,
+        isAuthenticated,
+        providers,
+        devEnabled,
+        normalizedRole,
+        permissions,
+        hasPermission: (perm) => permissions.some((p) => p === perm),
+        loginWithSso,
+        logout,
         refreshDevToken,
+        switchRole: async (role) =>
+          devEnabled &&
+          !!(await refreshDevToken({ role, userId: DEFAULT_USER_ID })),
+        setUser: (next) => {
+          if (!next) logout();
+          else if (profile)
+            setProfile({
+              ...profile,
+              displayName: next.displayName,
+              email: next.email,
+            });
+        },
+        setTenantId: async (tenantId) => {
+          if (
+            devEnabled &&
+            (await refreshDevToken({
+              tenantId: tenantId.trim() || DEFAULT_TENANT_ID,
+            }))
+          )
+            toast.success("已切换租户");
+        },
       }}
     >
       {children}
     </AuthContext.Provider>
   );
 }
-
-export function useAuth(): AuthContextType {
+export function useAuth() {
   const context = useContext(AuthContext);
-  if (context === undefined) {
-    throw new Error("useAuth must be used within an AuthProvider");
-  }
+  if (!context) throw new Error("useAuth must be used within an AuthProvider");
   return context;
 }
-
 export function useCurrentUser() {
   const { user, userId, tenantId, loading } = useAuth();
   return {
-    userId: userId || DEFAULT_USER_ID,
-    tenantId: tenantId || DEFAULT_TENANT_ID,
-    displayName: user?.displayName || "Dev Operator",
+    userId,
+    tenantId,
+    displayName: user?.displayName || userId,
     loading,
   };
 }

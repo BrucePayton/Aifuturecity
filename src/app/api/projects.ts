@@ -14,6 +14,9 @@ export interface ProjectSpace {
   gitProvider?: GitProviderKind;
   gitApiBaseUrl?: string;
   gitRepoPath?: string;
+  workspaceMode?: import('./enterprise').ProjectWorkspaceMode;
+  outboundAllowedDomains?: string[];
+  dailyTokenBudget?: number | null;
   gitTokenEnvRef?: string;
   autoCreatePr?: boolean;
   defaultBranch: string;

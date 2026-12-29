@@ -1,4 +1,5 @@
-import { NavLink, Outlet, useNavigate, useLocation } from 'react-router';
+import { ENTERPRISE_ROLES, roleLabels, type EnterpriseRole } from "../api/enterprise";
+import { Navigate, NavLink, Outlet, useNavigate, useLocation } from 'react-router';
 import { useState, useRef, useEffect } from 'react';
 import {
   LayoutDashboard, Bot, Terminal, BarChart3,
@@ -32,13 +33,19 @@ const breadcrumbMap: Record<string, string> = {
 };
 
 export function Layout() {
+  const { loading, isAuthenticated, providers } = useAuth();
+  if (loading) return <main className="p-10 text-cyan-300">正在验证企业身份…</main>;
+  return isAuthenticated && providers ? <AuthenticatedLayout /> : <Navigate to="/login" replace />;
+}
+
+function AuthenticatedLayout() {
   const [collapsed, setCollapsed] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [connected, setConnected] = useState(() => wsHub.isConnected());
   useEffect(() => wsHub.onConnectionChange(setConnected), []);
   const [showSearch, setShowSearch] = useState(false);
   const [showTenantPopover, setShowTenantPopover] = useState(false);
-  const { token, tenantId, userId, setTenantId, refreshDevToken } = useAuth();
+  const { token, tenantId, userId, user, normalizedRole, devEnabled, switchRole, logout, authError, setTenantId, refreshDevToken } = useAuth();
   const [tenantDraft, setTenantDraft] = useState(tenantId);
   const navigate = useNavigate();
   const location = useLocation();
@@ -204,7 +211,7 @@ export function Layout() {
           <div className="flex items-center gap-3 p-2 text-slate-400">
             <User size={16} />
             {!collapsed && <div className="min-w-0">
-              <div className="text-sm truncate">{userId}</div>
+              <div className="text-sm truncate">{user?.displayName}</div>
               <div className="text-[11px] font-mono truncate">{tenantId}</div>
             </div>}
           </div>
@@ -303,7 +310,7 @@ export function Layout() {
                 title={`当前租户: ${tenantId} · 用户: ${userId}`}
               >
                 <KeyRound size={13} className={token ? 'text-emerald-400' : 'text-amber-400'} />
-                <span className="font-mono max-w-[110px] truncate">{tenantId}</span>
+                <span className="font-mono max-w-[150px] truncate">{user?.displayName} · {roleLabels[normalizedRole]}</span>
               </button>
 
               <AnimatePresence>
@@ -327,8 +334,13 @@ export function Layout() {
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-400 font-mono truncate">
-                      用户: {userId}
+                      {user?.displayName} · <span className="rounded-full bg-violet-400/15 px-2 py-1 text-violet-200">{roleLabels[normalizedRole]}</span>
                     </div>
+                    {devEnabled && <>
+                    <select aria-label="切换角色" className="bg-slate-900 rounded-lg px-3 py-2 text-sm text-white w-full" value={normalizedRole}
+                      onChange={e=>void switchRole(e.target.value as EnterpriseRole)}>
+                      {ENTERPRISE_ROLES.map(role=><option key={role} value={role}>{roleLabels[role]}</option>)}
+                    </select>
                     <div className="space-y-1.5">
                       <label className="text-[11px] text-slate-400">切换 X-Tenant-Id</label>
                       <div className="flex gap-1.5">
@@ -357,7 +369,12 @@ export function Layout() {
                     >
                       <RefreshCw size={12} />
                       重新签发 Dev Token
-                    </button>
+                    </button></>}
+                    {authError && <p role="alert" className="text-xs text-rose-300">{authError}</p>}
+                    <div className="flex justify-between text-xs">
+                      <NavLink className="text-cyan-300" to="/login">企业 SSO 登录 / 切换账号</NavLink>
+                      <button className="text-rose-300" onClick={logout}>退出登录</button>
+                    </div>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -402,7 +419,7 @@ export function Layout() {
 
         {/* Page Content */}
         <main className="flex-1 overflow-y-auto">
-          <Outlet key={tenantId} />
+          <Outlet key={[tenantId,userId,normalizedRole].join(":")} />
         </main>
       </div>
     </div>

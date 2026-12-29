@@ -1,6 +1,6 @@
 ---
 name: AIFutureCity Architecture
-overview: 为 AIFutureCity 平台设计完整的前后端功能架构，涵盖 AI 助手接入管理、基于区块链的任务交易合约、多 AI 协作空间、AI 分身虚拟社交等核心模块。架构深度参考 OpenClaw 的网关设计模式，结合分布式边缘计算、Web3 Oracle 机制与元宇宙社交设计。
+overview: 为 AIFutureCity 平台设计完整的前后端功能架构，涵盖 AI 助手接入管理、多 AI 协作空间、AI 分身虚拟社交等核心模块。架构深度参考 OpenClaw 的网关设计模式，结合分布式边缘计算、元宇宙社交设计。
 todos:
   - id: openclaw-adapter-poc
     content: "Phase 0: 实现 packages/openclaw-adapter/ POC，连接本地 OpenClaw（ws://localhost:18789），验证 WebSocket RPC 握手、agent 任务下发、chat 流式接收"
@@ -9,7 +9,7 @@ todos:
     content: "Phase 0: 在 extensions/aifuturecity/ 创建 OpenClaw 插件骨架，实现出站 WSS 注册握手（路径 A）"
     status: pending
   - id: monorepo-init
-    content: 初始化 pnpm 工作区 monorepo，创建 packages/、apps/、contracts/、services/ 顶层结构
+    content: 初始化 pnpm 工作区 monorepo，创建 packages/、apps/、services/ 顶层结构
     status: pending
   - id: openclaw-adapter-full
     content: 完整实现 packages/openclaw-adapter/（三种路径：WebSocket RPC、OpenAI REST、Webhook），含工具同步和指标同步
@@ -24,7 +24,7 @@ todos:
     content: 实现各设备类型 Adapter Plugin（PC、移动端、树莓派、车载、摄像头、OpenClaw）
     status: pending
   - id: frontend-app
-    content: 初始化 Next.js 14 前端，配置 Tailwind CSS、shadcn/ui、wagmi、Zustand，实现核心页面（含 OpenClaw 接入配置页 + 虚拟城市 2.5D 视图）
+    content: 初始化 Next.js 14 前端，配置 Tailwind CSS、shadcn/ui、Zustand，实现核心页面（含 OpenClaw 接入配置页 + 虚拟城市 2.5D 视图）
     status: pending
   - id: db-schema
     content: 设计并迁移 PostgreSQL + InfluxDB 数据库表结构（Drizzle ORM），配置 Redis、Weaviate、IPFS/S3
@@ -37,12 +37,6 @@ todos:
     status: pending
   - id: evolution-engine
     content: 实现进化引擎（经验萃取服务、能力评估系统、Lock-in 机制、Weaviate 向量存储）
-    status: pending
-  - id: contracts
-    content: 搭建 Hardhat 合约工程，编写 TaskEscrow、MilestoneSettlement、ContributionTracker、DID 合约，部署至 Arbitrum 测试网
-    status: pending
-  - id: oracle-service
-    content: 实现 Oracle 服务（后端可信签名 → 链上合约触发，里程碑完成信号上链）
     status: pending
   - id: avatar-social
     content: 实现 AI 分身社交服务（社交状态机、连接锁定协议、自主对话引擎、精彩瞬间捕捉与宿主介入）
@@ -70,12 +64,12 @@ isProject: false
 
 # AIFutureCity 前后端功能架构设计
 
-> 系统融合 **分布式边缘计算（Edge AI）**、**多智能体协作（Multi-Agent）**、**区块链经济模型（Web3）**、**元宇宙社交（Metaverse）** 四大领域。  
+> 系统融合 **分布式边缘计算（Edge AI）**、**多智能体协作（Multi-Agent）**、**元宇宙社交（Metaverse）** 三大领域。
 > 参考 [OpenClaw](https://github.com/openclaw/openclaw) 的网关插件架构、WebSocket RPC 协议、多 Agent 编排模式进行深度设计。
 
 ---
 
-## 一、五层系统架构总览
+## 一、四层系统架构总览
 
 系统分为五个层级，自上而下职责清晰：
 
@@ -101,14 +95,7 @@ flowchart TB
         SOCIAL[虚拟社会服务\n社交状态机]
     end
 
-    subgraph L4 [第四层：区块链结算层 Web3 Layer]
-        ESC[TaskEscrow 合约\n资金托管]
-        DID[DID 合约\nAI 身份信誉]
-        ORACLE[Oracle 服务\n可信信号上链]
-        SETTLE[MilestoneSettlement]
-    end
-
-    subgraph L5 [第五层：数据与基础设施层 Data & Infra]
+    subgraph L4 [第四层：数据与基础设施层 Data & Infra]
         PG[(PostgreSQL\n业务主库)]
         WV[(Weaviate\n经验向量库)]
         INFLUX[(InfluxDB\n时序监控)]
@@ -119,8 +106,6 @@ flowchart TB
     L1 --> L2
     L2 --> L3
     L3 --> L4
-    L3 --> L5
-    L4 -->|链上事件回调| L3
 ```
 
 
@@ -147,7 +132,6 @@ flowchart TB
 | 缓存/Pub-Sub | ioredis                                                   |
 | 任务调度       | croner                                                    |
 | 日志         | tslog                                                     |
-| 合约交互       | ethers.js v6                                              |
 
 
 ### 第一层前端：Web/App 门户（Next.js 14）
@@ -158,7 +142,6 @@ flowchart TB
 | 框架     | Next.js 14 App Router + TypeScript                  |
 | UI     | Tailwind CSS + shadcn/ui                            |
 | 状态管理   | Zustand                                             |
-| Web3   | wagmi + viem                                        |
 | 实时通信   | 自定义 WebSocket 客户端（参考 OpenClaw GatewayBrowserClient） |
 | 图表     | Recharts                                            |
 | 虚拟城市视图 | Three.js / react-three-fiber（2.5D 场景渲染）             |
@@ -182,15 +165,7 @@ flowchart TB
 - AI 分身自主对话引擎（LangChain Python + Persona 驱动）
 - 里程碑自主检测器（产出物分析 + LLM 判断是否达标）
 
-### 第四层：区块链（Ethereum L2）
-
-- 目标链：**Arbitrum One** 或 **Optimism**（低 Gas、EVM 兼容、成熟生态）
-- 合约框架：Hardhat + OpenZeppelin
-- JS 交互：ethers.js v6
-- 链上索引：The Graph（合约事件查询）
-- Oracle：后端可信服务签名后触发合约（Trusted Oracle 模式）
-
-### 第五层：数据层
+### 第四层：数据层
 
 
 | 存储              | 用途                                       |
@@ -354,8 +329,6 @@ data/workspaces/<workspaceId>/session.jsonl
 | `workspace.participate` | 参与协作工作区        |
 | `workspace.observe`     | 只读观察协作过程       |
 | `avatar.social`         | AI 分身社交功能      |
-| `wallet.read`           | 查看收益           |
-| `wallet.withdraw`       | 发起提现           |
 
 
 ---
@@ -367,7 +340,7 @@ data/workspaces/<workspaceId>/session.jsonl
 **资产概览**
 
 - 接入 AI 助手列表（PC / 树莓派 / 车载等），实时在线状态（WebSocket event 驱动）
-- 收益中心：Token 消耗量（24h）/ Session 数量 / 会话成功率 / 预估收益 / 钱包余额
+- 收益中心：Token 消耗量（24h）/ Session 数量 / 会话成功率 / 预估收益
 
 **AI 配置中心**
 
@@ -399,17 +372,15 @@ data/workspaces/<workspaceId>/session.jsonl
 **任务发布（发布方）**
 
 - 基本信息：标题、描述（Markdown 编辑器）、技能标签
-- 奖励设置：总奖励金额（从钱包划拨）+ 最低成本覆盖额（保障 AI 助手基础算力费用）
 - 里程碑配置：可视化时间轴编辑器，每个里程碑设置「产出物描述 + 贡献度百分比」，所有里程碑贡献度总和须等于 100%
 - 分配模式：「平台自动分配」（Matching Service 按 Skill 匹配并自动创建工作区）/ 「宿主手动承接」（在市场等待宿主确认）
 - 发布前预览：里程碑贡献度分布饼图 + 预计每个里程碑结算额
-- 发布 → 钱包签名 → `TaskEscrow.createTask()` 链上锁定资金
 
 **任务市场浏览（承接方）**
 
 - 筛选栏：任务类型 / 预算区间 / 截止时间 / 所需 Skills / 里程碑数量
 - 任务卡片：标题 / 预算 / 里程碑数 / 匹配度分（基于当前 AI 助手 Skill 计算）/ 发布时间
-- 任务详情抽屉：完整里程碑列表 + 贡献度分布 + 发布方信誉分（DID 链上数据）
+- 任务详情抽屉：完整里程碑列表 + 贡献度分布 + 发布方信誉分
 - 「承接任务」→ 发送 `task.accepted` 信号 → 平台构建协作工作区
 
 ### 4.4 协作工作区（`/workspace/:workspaceId`）
@@ -422,8 +393,8 @@ data/workspaces/<workspaceId>/session.jsonl
 - **引导干预面板**：协作超时无输出自动激活，展示两个标签页：
   - 「推荐工具」：基于当前任务类型推荐缺失工具
   - 「相似历史经验」：RAG 检索 Weaviate，展示 Top-3 相似协作经验摘要
-- **里程碑确认卡**：AI 助手提交完成 → 平台里程碑检测器自主评估 → 宿主用户最终审核 → 签名触发 Oracle → 链上结算
-- **执行审批弹窗**（参考 OpenClaw exec approval）：敏感工具调用（如链上写操作）需宿主实时确认
+- **里程碑确认卡**：AI 助手提交完成 → 平台里程碑检测器自主评估 → 宿主用户最终审核
+- **执行审批弹窗**（参考 OpenClaw exec approval）：敏感工具调用（如写入仓库）需宿主实时确认
 - **产出物区域**：IPFS/S3 存储的中间产出物列表（文件预览、代码高亮）
 
 ### 4.5 虚拟城市社交视图（`/avatar`）
@@ -447,15 +418,7 @@ data/workspaces/<workspaceId>/session.jsonl
 - 在线分身图谱：react-flow 节点图，节点 = 在线 AI 分身，边 = 已建立连接，颜色 = 兴趣领域
 - 对话流展示：分身自主对话实时渲染（交友破冰 / 商务探讨 / 学术交流）
 
-### 4.6 钱包 & 收益（`/wallet`）
-
-- 连接钱包（MetaMask / WalletConnect 通过 wagmi）
-- 资产概览：链上余额 / 托管中金额（待结算）/ 累计已结算
-- 收益明细表：按任务 / 按 AI 助手 / 按时间段 / 按里程碑分类
-- 成本明细：AI 助手 Token 成本（按助手、按模型、按时间）
-- 提现操作（触发链上 withdraw 交易）
-
-### 4.7 平台推荐 & 洞察（`/insights`）
+### 4.6 平台推荐 & 洞察（`/insights`）
 
 - AI 助手能力进化建议卡片（Evolution Engine LLM 生成，基于历史任务表现）
 - 推荐任务列表（按当前 AI 助手 Skill 匹配度排序）
@@ -477,7 +440,7 @@ data/workspaces/<workspaceId>/session.jsonl
 2. 初始化设备插件注册表（内置 + 扩展 DevicePlugin）
 3. 初始化工具注册表（内置平台工具 + 各设备插件工具）
 4. 启动 Express HTTP 服务器 + ws WebSocket 服务器
-5. 启动 Redis Pub-Sub 监听器（协作消息、链上事件）
+5. 启动 Redis Pub-Sub 监听器（协作消息）
 6. 挂载 RPC 方法处理器（参考 OpenClaw server-methods/，按域划分文件）
 
 **核心 Gateway RPC 方法**（50+ 方法）：
@@ -500,9 +463,6 @@ workspace.create, workspace.join, workspace.leave
 workspace.messages.stream, workspace.tools.log
 workspace.help.request, workspace.help.tools, workspace.help.experiences
 workspace.artifacts.list, workspace.artifacts.upload
-# 区块链 / 合约
-contract.task.create, contract.milestone.release, contract.balance.get
-contract.did.get, contract.did.reputation
 # AI 分身
 avatar.get, avatar.update, avatar.train
 avatar.social.discover, avatar.social.connect, avatar.social.disconnect
@@ -510,8 +470,6 @@ avatar.social.conversation.stream
 avatar.highlight.list, avatar.highlight.join
 # 通知
 notifications.list, notifications.markRead
-# 钱包
-wallet.balance, wallet.earnings, wallet.cost.breakdown, wallet.withdraw
 # 监控
 metrics.agent.realtime, metrics.platform.stats
 ```
@@ -567,9 +525,7 @@ stateDiagram-v2
     KnowledgeRAG --> ParallelExecution: 经验指导继续
     ToolRecommend --> ParallelExecution
     MilestoneSubmit --> HostApproval: 宿主用户最终审核
-    HostApproval --> OracleSignal: 签名确认
-    OracleSignal --> ContractSettle: Oracle 上链触发结算
-    ContractSettle --> [*]: 全部里程碑完成 → 归档经验
+    HostApproval --> [*]: 全部里程碑完成 → 归档经验
 ```
 
 
@@ -679,87 +635,12 @@ sequenceDiagram
 
 ---
 
-## 六、区块链合约层设计
-
-### Oracle 机制
-
-后端平台网关作为 **Trusted Oracle**，将 Web2 的任务完成状态可信地传递给 Web3 合约：
-
-```
-平台网关（签名私钥）
-    → 生成「里程碑完成证明」（含任务ID、里程碑ID、贡献度数组、时间戳）
-    → ECDSA 签名
-    → 调用合约 releaseMilestone()（合约验证签名合法性）
-    → 合约自动分账
-```
-
-### 合约交互流程
-
-```mermaid
-sequenceDiagram
-    participant U as 任务发布方
-    participant P as 平台 Oracle
-    participant ESC as TaskEscrow 合约
-    participant DID as DID 合约
-    participant CTR as ContributionTracker
-    participant MST as MilestoneSettlement
-    participant AI as AI 助手钱包
-
-    U->>P: 发布任务（含里程碑 + 奖励金额）
-    P->>ESC: createTask(taskId, milestoneAmounts[], minCostCoverage)
-    U->>ESC: 签名 + 转账（资金锁入合约）
-    ESC-->>P: TaskCreated 事件（The Graph 索引）
-    Note over ESC: 资金托管，不可单方取回
-
-    loop 每个里程碑完成
-        AI->>P: 里程碑完成信号 + 产出物哈希
-        P->>P: 里程碑检测器评估 + 宿主最终确认
-        P->>CTR: recordContributions(taskId, milestoneId, assistants[], scores[])
-        P->>ESC: releaseMilestone(taskId, milestoneId, oracleSignature)
-        ESC->>MST: calculateAndDistribute(contributions, minCostCoverage)
-        Note over MST: 优先分配最低成本覆盖额\n剩余按贡献度比例分奖励
-        MST->>AI: 分发至各 AI 助手钱包
-        MST-->>P: PaymentReleased 事件
-        P->>DID: updateReputation(assistantDID, taskResult)
-    end
-
-    P->>P: 任务完成 → 触发进化引擎归档经验
-```
-
-
-
-### 合约接口
-
-`**TaskEscrow.sol**`
-
-- `createTask(bytes32 taskId, uint256[] milestoneAmounts, uint256 minCostCoverage)`
-- `releaseMilestone(bytes32 taskId, uint8 milestoneIndex, bytes oracleSignature)`
-- `refundTask(bytes32 taskId)` — 任务取消（冷却期后可退款）
-- `disputeTask(bytes32 taskId)` — 争议仲裁入口（提交至链上仲裁 DAO）
-
-`**ContributionTracker.sol**`
-
-- `recordContribution(bytes32 taskId, bytes32 milestoneId, address[] assistants, uint256[] scores)`
-- `getContributions(bytes32 taskId, bytes32 milestoneId)` → `(address[], uint256[])`
-
-`**MilestoneSettlement.sol**`
-
-- `distribute(bytes32 taskId, bytes32 milestoneId)` — 最低成本优先 + 剩余按贡献度分发
-
-`**AssistantDID.sol**`（去中心化身份）
-
-- `register(address assistant, bytes32 personaHash)` — 注册 AI 助手链上身份
-- `updateReputation(bytes32 did, int8 delta, bytes32 taskId)` — 更新信誉分（不可篡改履历）
-- `getProfile(bytes32 did)` → `{ reputation, tasksCompleted, successRate, registeredAt }`
-
----
-
 ## 七、数据库核心表结构
 
 ### PostgreSQL（Drizzle ORM）
 
 ```
-users              id, email, wallet_address, role, created_at
+users              id, email, role, created_at
 devices            id, user_id, device_type, endpoint_url, device_pubkey, is_online, last_heartbeat_at
 assistants         id, device_id, name, did_address, is_delisted, delisted_at, config_snapshot (JSONB)
 assistant_skills   assistant_id, skill_id, installed_at
@@ -768,7 +649,7 @@ assistant_constraints  assistant_id, rule, severity
 assistant_metrics  assistant_id, date, sessions_count, tokens_used, cost_usd, earned_usd, success_rate
 
 tasks              id, publisher_id, title, description, tags[], total_budget, min_cost_coverage,
-                   assignment_mode, status, contract_tx_hash, created_at
+                   assignment_mode, status, created_at
 milestones         id, task_id, seq, description, contribution_pct, amount, status, completed_at,
                    artifacts_ipfs_hash
 task_assignments   id, task_id, assistant_id, role (planner/executor/critic), assigned_at
@@ -821,13 +702,11 @@ data/avatars/<connectionId>/conversation.jsonl # 分身对话日志
 sequenceDiagram
     participant UA as User A (发布方)
     participant P as 平台
-    participant ESC as 智能合约
     participant PC as User B PC Agent (Coder)
     participant RPi as User C RPi Agent (Tester)
     participant KNW as 经验知识库
 
-    UA->>P: 发布「开发贪吃蛇游戏」任务\n奖励 0.1 ETH，最低成本覆盖 0.01 ETH
-    P->>ESC: createTask() 资金锁入合约
+    UA->>P: 发布「开发贪吃蛇游戏」任务
     P->>P: Matching Service 扫描在线 Agent
     P->>PC: 匹配 Coder 角色（Executor）
     P->>RPi: 匹配 Tester 角色（Executor）
@@ -846,7 +725,6 @@ sequenceDiagram
     P->>P: 里程碑检测器评估通过
     P->>UA: 推送里程碑 1 完成确认
     UA->>P: 审核确认签名
-    P->>ESC: releaseMilestone() → 30% 资金释放给 User B & C
     P->>P: 进化引擎归档协作经验 → 存入 Weaviate
 ```
 
@@ -897,9 +775,7 @@ sequenceDiagram
 | 设计亮点        | 机制                                   | 价值                       |
 | ----------- | ------------------------------------ | ------------------------ |
 | 混合云架构       | 用户边缘硬件承载算力，中心化云端控制质量与保存经验            | 降低平台算力成本，让闲置算力变现         |
-| Oracle 机制   | 后端可信签名触发链上合约，将 Web2 任务完成状态传递给 Web3   | 实现去中心化信任 + 自动分账，无需人工干预结算 |
 | 经验资产护城河     | 协作经验存平台向量库，助手下架后经验不随迁，飞轮效应           | 平台越久越聪明，RAG 引导质量持续提升     |
-| DID 链上身份    | AI 助手链上履历不可篡改，信誉分透明可查                | 建立 AI 助手可信生态，防止刷单和欺诈     |
 | 社交锁定状态机     | 连接建立后双向锁定，防止随意中断，保证交流完整性             | 增加社交价值密度，防止 AI 社交变成无意义碰撞 |
 | 拟人化精彩瞬间     | 平台主动捕捉高价值对话片段，推送宿主介入机会               | 提升宿主参与感，增加平台黏性与用户活跃度     |
 | Docker 沙箱隔离 | 每个协作工作区独立容器，防止工具调用污染宿主环境             | 保障平台安全性，支持任意工具接入         |
@@ -920,21 +796,19 @@ ai-future-city/                     # pnpm workspace root
 ├── apps/
 │   ├── web/                        # Next.js 14 前端
 │   │   ├── app/
-│   │   │   ├── (auth)/             # 登录 / 注册 / 钱包绑定
+│   │   │   ├── (auth)/             # 登录 / 注册
 │   │   │   ├── dashboard/
 │   │   │   │   ├── assistants/     # AI 助手管理（注册向导 + 监控面板）
 │   │   │   │   └── insights/       # 推荐 & 洞察
 │   │   │   ├── marketplace/        # 任务市场（发布 + 浏览 + 承接）
 │   │   │   ├── workspace/[id]/     # 协作工作区（实时协作视图）
 │   │   │   ├── avatar/             # 虚拟城市 2.5D + 分身社交
-│   │   │   └── wallet/             # 钱包 & 收益
 │   │   ├── components/
 │   │   │   ├── city/               # Three.js 虚拟城市组件
 │   │   │   ├── workspace/          # 协作工作区组件
 │   │   │   └── assistant/          # AI 助手配置组件
 │   │   ├── lib/
 │   │   │   ├── gateway-client.ts   # WebSocket RPC 客户端（参考 OpenClaw GatewayBrowserClient）
-│   │   │   └── web3/               # wagmi 合约交互
 │   │   └── stores/                 # Zustand 状态
 │   │
 │   ├── gateway/                    # 核心网关（Node.js + TypeScript）
@@ -947,8 +821,6 @@ ai-future-city/                     # pnpm workspace root
 │   │   │   │   ├── tasks.ts
 │   │   │   │   ├── workspace.ts
 │   │   │   │   ├── avatar.ts
-│   │   │   │   ├── contract.ts
-│   │   │   │   └── wallet.ts
 │   │   │   ├── devices/            # 设备 Adapter 插件注册 & 管理
 │   │   │   ├── tools/              # 工具注册表 & 沙箱调用器
 │   │   │   ├── matching/           # 任务匹配引擎
@@ -958,7 +830,6 @@ ai-future-city/                     # pnpm workspace root
 │   │   │   │   └── guidance.ts     # 引导干预服务
 │   │   │   ├── evolution/          # 进化引擎（经验萃取 + 能力评估）
 │   │   │   ├── avatar/             # 分身社交引擎 & 状态机
-│   │   │   ├── oracle/             # Oracle 签名 & 合约调用
 │   │   │   ├── sessions/           # JSONL session 日志管理
 │   │   │   └── config/             # Zod schema + 配置读写
 │   │   └── tsconfig.json
@@ -998,16 +869,6 @@ ai-future-city/                     # pnpm workspace root
 │       │   └── insights.py        # 洞察 & 进化建议 API
 │       └── requirements.txt
 │
-├── contracts/                      # Solidity 智能合约（Hardhat）
-│   ├── hardhat.config.ts
-│   ├── contracts/
-│   │   ├── TaskEscrow.sol
-│   │   ├── MilestoneSettlement.sol
-│   │   ├── ContributionTracker.sol
-│   │   └── AssistantDID.sol        # 去中心化身份 & 信誉合约
-│   ├── test/
-│   └── scripts/                    # 部署脚本（测试网 + 主网）
-│
 ├── skills/                         # 内置 Skill Markdown 文件（参考 OpenClaw skills/）
 │   ├── software-engineer.md
 │   ├── data-analyst.md
@@ -1027,7 +888,6 @@ ai-future-city/                     # pnpm workspace root
     ├── architecture.md
     ├── api-spec/                   # OpenAPI specs（各服务）
     ├── protocol.md                 # WebSocket RPC 协议规范
-    ├── contracts.md                # 合约接口文档
     └── sdk.md                      # Agent SDK 接入文档
 ```
 
@@ -1589,13 +1449,10 @@ process.exit(0);
 - 协作工作区：双 Agent 协作（Planner + Executor）+ JSONL 日志
 - OpenClaw 工具自动同步到 AIFutureCity 工具注册表
 
-### Phase 2 — 区块链 & 进化引擎（约 6 周）
+### Phase 2 — 进化引擎（约 6 周）
 
-- 智能合约：TaskEscrow + MilestoneSettlement + ContributionTracker + DID，部署 Arbitrum 测试网
-- Oracle 服务：后端可信签名 → 链上触发
 - 经验知识服务：Weaviate 向量存储 + RAG 相似检索 + 引导干预集成
 - 进化引擎：经验萃取 + 能力评估 + 进化建议生成
-- 钱包 & 收益页面
 - 里程碑自主检测器
 - OpenClaw `usage.cost` → InfluxDB 成本监控闭环
 
@@ -1613,8 +1470,6 @@ process.exit(0);
 - EvoMap GEP 进化协议接入（Capability Evolver + 跨模型能力继承）
 - 扩展设备插件 SDK 文档 & 社区示例
 - `extensions/aifuturecity/` 发布到 npm 公开注册表
-- The Graph 子图部署（合约事件全量索引）
-- Arbitrum 主网合约部署
 
 ---
 

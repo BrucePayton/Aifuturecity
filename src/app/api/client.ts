@@ -124,7 +124,11 @@ const authListeners = new Set<(state: AuthStateSnapshot) => void>();
 const unauthorizedListeners = new Set<(error: ApiError) => void>();
 
 let inFlightDevTokenPromise: Promise<DevTokenResponse> | null = null;
-let autoBootstrapAttempted = false;
+// Only explicitly established development sessions may refresh as dev.
+let devRefreshEnabled = false;
+export function enableDevRefresh(enabled: boolean) {
+  devRefreshEnabled = enabled;
+}
 
 export function getAuthState(): AuthStateSnapshot {
   return currentAuthState;
@@ -228,6 +232,7 @@ export async function requestDevToken(params?: {
   const targetRole = (params?.role ?? currentAuthState.role).trim() || "admin";
 
   const hasExplicitOverrides =
+    targetRole !== currentAuthState.role ||
     Boolean(params?.tenantId && params.tenantId !== currentAuthState.tenantId) ||
     Boolean(params?.userId && params.userId !== currentAuthState.userId);
 
@@ -235,6 +240,7 @@ export async function requestDevToken(params?: {
     return inFlightDevTokenPromise;
   }
 
+  const previous = currentAuthState;
   const run = (async (): Promise<DevTokenResponse> => {
     const res = await fetch(`${GATEWAY_HTTP_URL}/api/auth/dev-token`, {
       method: "POST",
@@ -273,6 +279,7 @@ export async function requestDevToken(params?: {
       );
     }
 
+    if (currentAuthState !== previous) throw new Error("登录会话已变更");
     setAuthState({
       token: data.token,
       userId: data.userId || targetUserId,
@@ -365,8 +372,7 @@ export async function ensureAuthToken(): Promise<string | null> {
   }
   if (inFlightDevTokenPromise) {
     await inFlightDevTokenPromise.catch(() => null);
-  } else if (!autoBootstrapAttempted) {
-    autoBootstrapAttempted = true;
+  } else if (devRefreshEnabled && currentAuthState.token) {
     await requestDevToken().catch(() => null);
   }
   return getValidAuthToken();
@@ -422,7 +428,7 @@ export async function apiFetch<T = unknown>(
     headers,
   });
 
-  if (res.status === 401 && !skipAuth && !isWhitelisted && !skipAuthRefresh) {
+  if (res.status === 401 && state === currentAuthState && devRefreshEnabled && !skipAuth && !isWhitelisted && !skipAuthRefresh) {
     try {
       await requestDevToken({
         userId: state.userId,
@@ -453,7 +459,7 @@ export async function apiFetch<T = unknown>(
     const { code, message } = parseErrorPayload(res.status, parsed, rawText);
     const apiError = new ApiError(res.status, code, message, parsed);
 
-    if (res.status === 401) {
+    if (res.status === 401 && !skipAuth && state === currentAuthState) {
       for (const listener of unauthorizedListeners) {
         listener(apiError);
       }

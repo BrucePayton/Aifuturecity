@@ -1,3 +1,4 @@
+import { useAuth } from '../context/AuthContext';
 import { AssetChoices, type Asset } from '../components/AssetChoices';
 import { ProjectRoster } from '../components/ProjectRoster';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -87,6 +88,9 @@ function ProjectDialog({
           gitProvider: value('gitProvider') as GitProviderKind,
           gitApiBaseUrl: value('gitApiBaseUrl'),
           gitRepoPath: value('gitRepoPath'),
+          workspaceMode: value('workspaceMode') as ProjectSpace['workspaceMode'],
+          outboundAllowedDomains: [...new Set(value('outboundAllowedDomains').toLowerCase().split(/[,，\s]+/).filter(Boolean))],
+          dailyTokenBudget: value('dailyTokenBudget') ? Number(value('dailyTokenBudget')) : null,
           gitTokenEnvRef: value('gitTokenEnvRef'),
           autoCreatePr: data.has('autoCreatePr'),
           description: value('description'),
@@ -107,6 +111,8 @@ function ProjectDialog({
           defaultMcpIds: data.getAll('mcp').map(String),
           defaultSkillIds: data.getAll('skills').map(String),
         };
+        if (input.outboundAllowedDomains.some(domain => !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(domain)))
+          throw new Error('白名单仅填写域名，请去掉协议、端口和路径');
         if (!input.name || !input.slug || !input.repoUrl)
           throw new Error('名称、slug 和仓库地址不能为空');
         if (/^\w+:\/\/[^/]*@/.test(input.repoUrl))
@@ -221,6 +227,19 @@ function ProjectDialog({
                   />
                 </label>
               ))}
+              <label>工作区协同模式
+                <select name="workspaceMode" className={field} defaultValue={p?.workspaceMode ?? 'hybrid'}>
+                  <option value="hybrid">混合双模 (hybrid)</option>
+                  <option value="endpoint_mirror">终端临时镜像 (endpoint_mirror)</option>
+                  <option value="hosted_mcp">云端源码不落地 (hosted_mcp)</option>
+                </select>
+              </label>
+              <label>单日 Token 预算熔断阈值
+                <input type="number" min="1" max={Number.MAX_SAFE_INTEGER} name="dailyTokenBudget" className={field} defaultValue={p?.dailyTokenBudget ?? ''} placeholder="沿用租户预算" />
+              </label>
+              <label className="sm:col-span-2">出站域名白名单（逗号分隔）
+                <input name="outboundAllowedDomains" className={field} defaultValue={p?.outboundAllowedDomains?.join(', ')} placeholder="github.com, registry.npmjs.org" />
+              </label>
               <label>
                 准入策略
                 <select
@@ -292,13 +311,13 @@ function ProjectDialog({
                   />
                 </label>
                 <label>
-                  环境变量名（严禁明文密钥）
+                  私有仓凭证环境变量引用（严禁明文密钥）
                   <input
                     className={field}
                     name="gitTokenEnvRef"
                     autoComplete="off"
                     defaultValue={p?.gitTokenEnvRef}
-                    placeholder="AIFC_ORDERS_GIT_TOKEN"
+                    placeholder="GITHUB_PAT"
                   />
                 </label>
                 <label className="sm:col-span-2 flex items-center gap-2">
@@ -368,6 +387,10 @@ function ProjectDialog({
 }
 
 export function ProjectsPage() {
+  const { hasPermission } = useAuth();
+  const write = hasPermission('project:write');
+  const remove = hasPermission('project:delete');
+  const reason = '当前角色无权执行此操作，请联系项目负责人或组织管理员';
   const { projects, loading, error, reload } = useProjectSpaces();
   const [team, setTeam] = useState<ProjectSpace>();
   const [action, setAction] = useState<Action>();
@@ -386,12 +409,14 @@ export function ProjectsPage() {
         </Button>
         <Button
           className={primary}
+          disabled={!write} title={!write ? reason : undefined}
           onClick={() => setAction({ kind: 'create' })}
         >
           <Plus />
-          创建项目空间
+          新建项目空间
         </Button>
       </header>
+      {(!write || !remove) && <p className="text-sm text-amber-300">RBAC · 当前角色缺少 { [!write && 'project:write（创建、编辑）', !remove && 'project:delete（归档）'].filter(Boolean).join('、') } 权限</p>}
       {error ? (
         <p role="alert" className="text-red-300">
           {error}
@@ -469,6 +494,7 @@ export function ProjectsPage() {
                   </Button>
                   <Button
                     variant="ghost"
+                    disabled={!write} title={!write ? reason : undefined}
                     onClick={() => setAction({ kind: 'edit', project: p })}
                   >
                     <Pencil />
@@ -476,6 +502,7 @@ export function ProjectsPage() {
                   </Button>
                   <Button
                     variant="ghost"
+                    disabled={!remove} title={!remove ? reason : undefined}
                     onClick={() => setAction({ kind: 'archive', project: p })}
                   >
                     <Archive />

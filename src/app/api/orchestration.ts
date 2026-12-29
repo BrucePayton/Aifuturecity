@@ -38,6 +38,7 @@ export type NodeHostType =
   | 'cloud-runner';
 
 export type SandboxBackend =
+  | 'bubblewrap'
   | 'seatbelt'
   | 'docker'
   | 'ephemeral-vm'
@@ -212,6 +213,7 @@ export type BotAssignment = {
 };
 
 export type OrchestrationTask = BotAssignment & {
+  pendingWipArtifactId?: string;
   parentTaskId?: string;
   spawnedByDispatchId?: string;
   nestedDepth?: number;

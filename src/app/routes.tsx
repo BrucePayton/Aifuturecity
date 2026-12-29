@@ -22,7 +22,10 @@ import { TeamPage } from './pages/TeamPage';
 import { ClusterPage } from './pages/ClusterPage';
 import { QueuePage } from './pages/QueuePage';
 
+import { LoginPage } from './pages/LoginPage';
+
 export const router = createBrowserRouter([
+  { path: '/login', Component: LoginPage, errorElement: <RouteErrorBoundary /> },
   {
     path: '/',
     Component: Layout,
@@ -38,14 +41,11 @@ export const router = createBrowserRouter([
       { path: 'dashboard/training/:assistantId', Component: TrainingSession, errorElement: <RouteErrorBoundary /> },
       { path: 'marketplace', element: <Navigate to="/workspace" replace /> },
       { path: 'skill-store', element: <Navigate to="/ecosystem" replace /> },
-      { path: 'topup', element: <Navigate to="/dashboard" replace /> },
-      { path: 'withdraw', element: <Navigate to="/dashboard" replace /> },
       { path: 'bots', Component: BotsPage, errorElement: <RouteErrorBoundary /> },
       { path: 'projects', Component: ProjectsPage, errorElement: <RouteErrorBoundary /> },
       { path: 'workspace', Component: WorkspaceList, errorElement: <RouteErrorBoundary /> },
       { path: 'workspace/:workspaceId', Component: Workspace, errorElement: <RouteErrorBoundary /> },
       { path: 'avatar', element: <Navigate to="/dashboard" replace /> },
-      { path: 'wallet', element: <Navigate to="/dashboard" replace /> },
       { path: 'insights', Component: Insights, errorElement: <RouteErrorBoundary /> },
       { path: 'ecosystem', Component: Ecosystem, errorElement: <RouteErrorBoundary /> },
       { path: 'teams', Component: TeamPage, errorElement: <RouteErrorBoundary /> },

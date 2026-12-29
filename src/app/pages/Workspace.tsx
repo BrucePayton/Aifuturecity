@@ -1,3 +1,4 @@
+import { HostedWorkspacePanel } from '../components/HostedWorkspacePanel';
 import { CrossReview, DispatchTeam, taskTree } from '../components/AgentTeam';
 import { botRoles } from '../api/bots';
 import type { BotAssignment } from '../api/orchestration';
@@ -924,6 +925,7 @@ export function Workspace() {
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
+            <HostedWorkspacePanel key={runId} projectId={projectId} runId={runId} />
             {/* Auto-Plan DAG Button (`POST /api/orchestration/runs/:runId/plan`) */}
             <button
               type="button"
@@ -1401,6 +1403,11 @@ export function Workspace() {
                   {task.title}
                 </div>
 
+                {(task.pendingWipArtifactId || (task.requeueCount ?? 0) > 0) && (
+                  <span title={task.pendingWipArtifactId} className={`inline-block rounded-full px-2 py-1 text-xs ${task.pendingWipArtifactId ? 'text-amber-200 bg-amber-400/15' : 'text-emerald-200 bg-emerald-400/15'}`}>
+                    {task.pendingWipArtifactId ? 'WIP 断点续跑待接力' : '已无损接力'}
+                  </span>
+                )}
                 <AssignmentBadge assignment={task} address={botAddress(task.assignedBotId)} />
                 <CrossReview key={task.reviewerDispatchId ?? task.reviewStatus} task={task} refresh={loadWorkspace} />
                 <PublishedBranch receipt={task.receipt} />
